@@ -1,21 +1,71 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
-const { UartListener } = require('@dhaval/uart.js');
 
-let mainWindow;
-let uart;
+// In development (`npm run dev`) UART_JS_PATH points at a local uart.js checkout,
+// so library changes can be tried without publishing to npm.
+const uartLibPath = process.env.UART_JS_PATH || '@dhaval/uart.js';
+const { UartPort, listPorts, analyzeUart, detectFraming, COMMON_BAUD_RATES } = require(uartLibPath);
+const { detectPorts } = require('./ports');
+
+/** Which uart.js is loaded and what it supports, shown in the window and used to enable features. */
+const libInfo = (() => {
+  const local = Boolean(process.env.UART_JS_PATH);
+  let version = 'unknown';
+  try {
+    const pkgPath = local ? path.join(uartLibPath, 'package.json') : require.resolve('@dhaval/uart.js/package.json');
+    version = require(pkgPath).version;
+  } catch {
+    // version stays unknown
+  }
+  return {
+    source: local ? 'local' : 'npm',
+    path: local ? uartLibPath : '@dhaval/uart.js',
+    version,
+    features: {
+      detectFraming: typeof detectFraming === 'function',
+    },
+  };
+})();
+console.log(`[uart-gui] Using ${libInfo.source} uart.js ${libInfo.version} from ${libInfo.path}`);
+
+let mainWindow = null;
+let uart = null;
+/** True while a baud rate or framing detection is using a port. */
+let analyzing = false;
+
+/** Sends a message to the renderer if the window is still alive. */
+function sendToWindow(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 600,
-    height: 500,
+    width: 1000,
+    height: 780,
+    minWidth: 640,
+    minHeight: 560,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true // Security best practice
-    }
+      contextIsolation: true, // Security best practice
+    },
   });
 
   mainWindow.loadFile('index.html');
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+/** Closes the active port, if any, and detaches its listeners. */
+async function disconnectUart() {
+  const current = uart;
+  uart = null;
+  if (!current) return;
+  current.removeAllListeners();
+  current.on('error', () => {}); // ignore late errors from a port being released
+  await current.close();
 }
 
 app.whenReady().then(() => {
@@ -30,32 +80,132 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-// Listen for the initialization command from the GUI
-ipcMain.on('connect-uart', (event, config) => {
+// Release the serial port before the app exits
+let quitting = false;
+app.on('before-quit', (event) => {
+  if (quitting || !uart) return;
+  event.preventDefault();
+  quitting = true;
+  disconnectUart()
+    .catch(() => {})
+    .finally(() => app.quit());
+});
+
+// Connect using the settings from the GUI. Resolves with a status message;
+// rejects (shown as an error in the GUI) if the port cannot be opened.
+ipcMain.handle('connect-uart', async (_event, config) => {
+  const baudRate = parseInt(config.baudRate, 10);
+  const dataBits = parseInt(config.dataBits, 10) || 8;
+  if (!config.path) throw new Error('Port path is required.');
+  if (!Number.isInteger(baudRate) || baudRate <= 0) throw new Error(`Invalid baud rate: ${config.baudRate}`);
+  if (![5, 6, 7, 8].includes(dataBits)) throw new Error(`Invalid data bits: ${config.dataBits} (use 5-8)`);
+
+  if (analyzing) throw new Error('Detection is running. Wait for it to finish.');
+
+  // Reconnecting: release the previous port first
+  await disconnectUart();
+
+  const port = new UartPort({
+    path: config.path,
+    baudRate,
+    dataBits,
+    parity: config.parity || 'none',
+  });
+
+  port.on('line', (line) => sendToWindow('uart-data', line));
+  port.on('error', (err) => sendToWindow('uart-error', err.message));
+  port.on('close', () => {
+    // Only report closes of the active port (e.g. device unplugged)
+    if (uart === port) {
+      uart = null;
+      sendToWindow('uart-closed', `Port ${config.path} closed.`);
+    }
+  });
+
+  await port.open();
+  uart = port;
+  return `Connected to ${config.path} at ${baudRate} baud.`;
+});
+
+ipcMain.handle('disconnect-uart', async () => {
+  const wasOpen = uart !== null;
+  await disconnectUart();
+  return wasOpen ? 'Disconnected.' : 'Not connected.';
+});
+
+// Lists candidate serial ports for the "Detect" button
+ipcMain.handle('list-ports', () => detectPorts(listPorts));
+
+ipcMain.handle('lib-info', () => libInfo);
+
+// Detects the baud rate by sampling the port at each common rate. Always probes at 8N1: that reads
+// 7- and 8-bit frames alike, and uart.js scores 7-bit (7E1/7O1/7N1) data on its low 7 bits and
+// reports a framingHint, so the framing does not need to be known first.
+// Progress is streamed to the window on 'baud-progress'.
+ipcMain.handle('detect-baud', async (event, config) => {
+  const portPath = String(config.path || '').trim();
+  if (!portPath) throw new Error('Enter or detect a port path first.');
+  if (analyzing) throw new Error('A detection is already running.');
+  if (uart && uart.getConfig().path === portPath) {
+    throw new Error(`Disconnect from ${portPath} first: detection needs the port to itself.`);
+  }
+
+  analyzing = true;
   try {
-    // Initialize your module with the GUI inputs
-    uart = new UartListener({
-      path: config.path,
-      baudRate: parseInt(config.baudRate),
-      dataBits: parseInt(config.dataBits) || 8,
-      parity: config.parity || 'none'
-    });
-
-    // Send status back to GUI
-    event.reply('uart-status', `Connecting to ${config.path} at ${config.baudRate} baud...`);
-
-    // Start listening
-    uart.startListening(
-      (data) => {
-        // Send incoming data to the GUI
-        mainWindow.webContents.send('uart-data', data);
+    const result = await analyzeUart(portPath, {
+      baudRates: COMMON_BAUD_RATES,
+      dataBitsList: [8],
+      stopBitsList: [1],
+      parityList: ['none'],
+      // Long enough to catch devices that only send about once a second
+      sampleTimeoutMs: 1200,
+      testTimeoutMs: 2500,
+      onProgress: (p) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('baud-progress', {
+            current: p.current,
+            total: p.total,
+            percentage: p.percentage,
+            baudRate: p.currentConfig.baudRate,
+          });
+        }
       },
-      (error) => {
-        // Send errors to the GUI
-        mainWindow.webContents.send('uart-error', error.message);
-      }
-    );
-  } catch (err) {
-    event.reply('uart-error', `Setup Error: ${err.message}`);
+    });
+    return {
+      best: result.best ?? null,
+      // Top few for the log; samples trimmed to keep IPC payloads small
+      candidates: result.candidates.slice(0, 3).map((c) => ({ ...c, sample: c.sample.slice(0, 120) })),
+      tested: COMMON_BAUD_RATES.length,
+    };
+  } finally {
+    analyzing = false;
+  }
+});
+
+// Detects data bits and parity at the given baud rate. Progress is streamed on 'framing-progress'.
+ipcMain.handle('detect-framing', async (event, config) => {
+  const portPath = String(config.path || '').trim();
+  const baudRate = parseInt(config.baudRate, 10);
+  if (!portPath) throw new Error('Enter or detect a port path first.');
+  if (!Number.isInteger(baudRate) || baudRate <= 0) throw new Error('Set a valid baud rate first (or detect it).');
+  if (!libInfo.features.detectFraming) {
+    throw new Error(`uart.js ${libInfo.version} (${libInfo.source}) has no detectFraming(). Start the app with "npm run dev" to use your local uart.js.`);
+  }
+  if (analyzing) throw new Error('A detection is already running.');
+  if (uart && uart.getConfig().path === portPath) {
+    throw new Error(`Disconnect from ${portPath} first: detection needs the port to itself.`);
+  }
+
+  analyzing = true;
+  try {
+    return await detectFraming(portPath, {
+      baudRate,
+      sampleTimeoutMs: 4000, // allow time for the device to produce output
+      onProgress: (p) => {
+        if (!event.sender.isDestroyed()) event.sender.send('framing-progress', p);
+      },
+    });
+  } finally {
+    analyzing = false;
   }
 });

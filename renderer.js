@@ -1,36 +1,465 @@
-const connectBtn = document.getElementById('connectBtn');
-const output = document.getElementById('output');
+// ---- Elements ----
 
-// Function to log messages to the screen
-function logToScreen(prefix, message) {
-  output.value += `[${prefix}] ${message}\n`;
-  output.scrollTop = output.scrollHeight; // Auto-scroll to bottom
+const pathInput = document.getElementById('path');
+const detectBtn = document.getElementById('detectBtn');
+const portMenu = document.getElementById('portMenu');
+const baudInput = document.getElementById('baudRate');
+const baudDetectBtn = document.getElementById('baudDetectBtn');
+const baudProgress = document.getElementById('baudProgress');
+const baudProgressBar = document.getElementById('baudProgressBar');
+const baudProgressText = document.getElementById('baudProgressText');
+const framingDetectBtn = document.getElementById('framingDetectBtn');
+const framingProgress = document.getElementById('framingProgress');
+const framingHint = document.getElementById('framingHint');
+const framingProgressText = document.getElementById('framingProgressText');
+const dataBitsSelect = document.getElementById('dataBits');
+const paritySelect = document.getElementById('parity');
+const connectBtn = document.getElementById('connectBtn');
+const disconnectBtn = document.getElementById('disconnectBtn');
+const formHint = document.getElementById('formHint');
+const output = document.getElementById('output');
+const clearBtn = document.getElementById('clearBtn');
+const lineCount = document.getElementById('lineCount');
+const statusPill = document.getElementById('statusPill');
+const statusText = document.getElementById('statusText');
+const steps = [1, 2, 3, 4].map((n) => document.getElementById(`step${n}`));
+const libLabel = document.getElementById('libLabel');
+
+const GROUP_TITLES = { hardware: 'Serial devices', virtual: 'Pseudo-terminals' };
+
+/** Oldest lines are dropped beyond this, so long sessions don't slow the window down. */
+const MAX_LINES = 5000;
+
+/** Below this score a detected baud rate is reported as a guess rather than a match. */
+const CONFIDENT_SCORE = 0.6;
+
+// ---- App state ----
+// Every button's enabled state is derived from this plus the form values in updateControls().
+
+const state = {
+  connectedPath: null, // path of the open port, or null
+  connecting: false,
+  disconnecting: false,
+  detectingBaud: false,
+  detectingFraming: false,
+  /** Step 3 counts as done once framing was detected or chosen by hand (8N1 is only a default). */
+  framingChosen: false,
+  /** Loaded uart.js; until known, assume features are present (the main process still checks). */
+  lib: { source: 'npm', version: '', features: { detectFraming: true } },
+};
+
+function currentPath() {
+  return pathInput.value.trim();
 }
 
-// Handle Connect Button Click
-connectBtn.addEventListener('click', () => {
-  const config = {
-    path: document.getElementById('path').value,
-    baudRate: document.getElementById('baudRate').value,
-    dataBits: document.getElementById('dataBits').value,
-    parity: document.getElementById('parity').value
-  };
+/** Returns an error message for the baud rate field, or null if it is valid. */
+function baudRateError() {
+  const raw = baudInput.value.trim();
+  if (raw === '') return 'Enter a baud rate.';
+  if (!/^\d+$/.test(raw) || Number(raw) <= 0) return 'Baud rate must be a positive whole number.';
+  return null;
+}
 
-  logToScreen('INFO', 'Attempting connection...');
-  window.uartAPI.connect(config);
+/** Sets a button's enabled state and the tooltip explaining why it is disabled. */
+function setEnabled(button, reason, enabledTitle = '') {
+  button.disabled = Boolean(reason);
+  button.title = reason || enabledTitle;
+}
+
+/** Recomputes every control from `state` and the form. Call after any change. */
+function updateControls() {
+  const path = currentPath();
+  const baudError = baudRateError();
+  const detecting = state.detectingBaud || state.detectingFraming;
+  const busy = state.connecting || state.disconnecting || detecting;
+
+  // Baud rate Detect
+  let baudDetectReason = null;
+  if (!path) baudDetectReason = 'Set or detect a port path first.';
+  else if (state.connectedPath === path) baudDetectReason = `Disconnect from ${path} first: detection needs the port to itself.`;
+  else if (busy) baudDetectReason = 'Busy…';
+  setEnabled(baudDetectBtn, baudDetectReason,
+    'Listen at each common baud rate and pick the one that yields readable text. The device must be sending data.');
+
+  // Framing (data bits / parity) Detect: also needs the baud rate
+  let framingDetectReason = null;
+  if (!state.lib.features.detectFraming) framingDetectReason = `uart.js ${state.lib.version} (${state.lib.source}) has no framing detection. Start the app with "npm run dev" to use your local uart.js.`;
+  else if (!path) framingDetectReason = 'Set or detect a port path first.';
+  else if (baudError) framingDetectReason = 'Set or detect the baud rate first.';
+  else if (state.connectedPath === path) framingDetectReason = `Disconnect from ${path} first: detection needs the port to itself.`;
+  else if (busy) framingDetectReason = 'Busy…';
+  // The missing-feature reason is not obvious from a greyed-out button, so show it under the row
+  const libMissing = !state.lib.features.detectFraming;
+  framingHint.textContent = libMissing ? framingDetectReason : '';
+  framingHint.hidden = !libMissing;
+  setEnabled(framingDetectBtn, framingDetectReason,
+    'Listen at the baud rate above and infer data bits and parity. The device must be sending data. Needs real hardware (not socat).');
+
+  // Connect
+  let connectReason = null;
+  if (!path) connectReason = 'Set or detect a port path to connect.';
+  else if (baudError) connectReason = baudError;
+  else if (busy) connectReason = detecting ? 'Wait for detection to finish.' : 'Busy…';
+  setEnabled(connectBtn, connectReason);
+  connectBtn.textContent = state.connectedPath ? 'Reconnect' : 'Connect & Listen';
+
+  // Disconnect
+  setEnabled(disconnectBtn, !state.connectedPath ? 'Not connected.' : (state.connecting || state.disconnecting) ? 'Busy…' : null);
+
+  // Field feedback: flag a typed but invalid baud rate (an empty field is just an unfinished step)
+  const baudTyped = baudInput.value.trim() !== '';
+  baudInput.classList.toggle('invalid', baudTyped && Boolean(baudError));
+  const hint = baudTyped ? baudError : null;
+  formHint.textContent = hint || '';
+  formHint.hidden = !hint;
+
+  updateSteps(Boolean(path), !baudError);
+
+  // Status pill
+  if (state.connecting) setStatus('connecting', 'Connecting…');
+  else if (state.connectedPath) setStatus('connected', `Connected · ${state.connectedPath}`);
+  else setStatus('disconnected', 'Disconnected');
+}
+
+/**
+ * Marks the setup steps (1 Port, 2 Baud rate, 3 Data bits & parity, 4 Connect):
+ * 'done' (✓), 'current' (the next thing to do), 'pending' (dimmed: an earlier step is missing),
+ * or 'ready' (usable, not the suggested next step).
+ */
+function updateSteps(portDone, baudDone) {
+  const status = [
+    portDone ? 'done' : 'current',
+    baudDone ? 'done' : portDone ? 'current' : 'pending',
+    state.framingChosen ? 'done' : portDone && baudDone ? 'current' : 'pending',
+    state.connectedPath ? 'done' : portDone && baudDone ? (state.framingChosen ? 'current' : 'ready') : 'pending',
+  ];
+  steps.forEach((el, i) => {
+    el.dataset.status = status[i];
+  });
+}
+
+// Updates the header status pill: 'disconnected' | 'connecting' | 'connected'
+function setStatus(pillState, text) {
+  statusPill.dataset.state = pillState;
+  statusText.textContent = text;
+}
+
+pathInput.addEventListener('input', () => {
+  state.framingChosen = false; // a different device may use different framing
+  updateControls();
+});
+// Choosing framing by hand completes step 3
+for (const select of [dataBitsSelect, paritySelect]) {
+  select.addEventListener('change', () => {
+    state.framingChosen = true;
+    updateControls();
+  });
+}
+baudInput.addEventListener('input', updateControls);
+
+// ---- Monitor ----
+
+let totalLines = 0;
+
+function updateLineCount() {
+  lineCount.textContent = `${totalLines} line${totalLines === 1 ? '' : 's'}`;
+}
+
+// Appends a tagged, timestamped line to the monitor
+function logToScreen(prefix, message) {
+  const empty = output.querySelector('.empty');
+  if (empty) empty.remove();
+
+  // Only auto-scroll if the user is already at the bottom (so scrolling back to read isn't interrupted)
+  const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 24;
+
+  const line = document.createElement('div');
+  line.className = `line ${prefix.toLowerCase()}`;
+  const time = document.createElement('span');
+  time.className = 'time';
+  time.textContent = new Date().toLocaleTimeString([], { hour12: false });
+  const tag = document.createElement('span');
+  tag.className = 'tag';
+  tag.textContent = prefix;
+  const msg = document.createElement('span');
+  msg.className = 'msg';
+  msg.textContent = message;
+  line.append(time, tag, msg);
+  output.appendChild(line);
+
+  totalLines++;
+  while (output.childElementCount > MAX_LINES) output.firstElementChild.remove();
+  updateLineCount();
+  if (atBottom) output.scrollTop = output.scrollHeight;
+}
+
+clearBtn.addEventListener('click', () => {
+  output.replaceChildren();
+  totalLines = 0;
+  updateLineCount();
 });
 
-// Listen for incoming data
+// Electron prefixes errors thrown in ipcMain.handle with "Error invoking remote method ..."
+function cleanIpcError(err) {
+  return String(err && err.message ? err.message : err).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+}
+
+// ---- Connect / disconnect ----
+
+connectBtn.addEventListener('click', async () => {
+  const config = {
+    path: currentPath(),
+    baudRate: baudInput.value.trim(),
+    dataBits: dataBitsSelect.value,
+    parity: paritySelect.value,
+  };
+
+  logToScreen('INFO', `Connecting to ${config.path} at ${config.baudRate} baud...`);
+  state.connecting = true;
+  updateControls();
+  try {
+    logToScreen('STATUS', await window.uartAPI.connect(config));
+    state.connectedPath = config.path;
+  } catch (err) {
+    logToScreen('ERROR', cleanIpcError(err));
+    state.connectedPath = null; // a failed reconnect has already released the old port
+  } finally {
+    state.connecting = false;
+    updateControls();
+  }
+});
+
+disconnectBtn.addEventListener('click', async () => {
+  state.disconnecting = true;
+  updateControls();
+  try {
+    logToScreen('STATUS', await window.uartAPI.disconnect());
+  } catch (err) {
+    logToScreen('ERROR', cleanIpcError(err));
+  } finally {
+    state.connectedPath = null;
+    state.disconnecting = false;
+    updateControls();
+  }
+});
+
+// Listen for incoming lines
 window.uartAPI.onData((data) => {
   logToScreen('DATA', data);
 });
 
-// Listen for status updates
-window.uartAPI.onStatus((status) => {
-  logToScreen('STATUS', status);
+// Port closed unexpectedly (e.g. device unplugged)
+window.uartAPI.onClosed((message) => {
+  logToScreen('STATUS', message);
+  state.connectedPath = null;
+  updateControls();
 });
 
 // Listen for errors
 window.uartAPI.onError((error) => {
   logToScreen('ERROR', error);
 });
+
+// ---- Port detection dropdown ----
+
+function closePortMenu() {
+  portMenu.hidden = true;
+  detectBtn.setAttribute('aria-expanded', 'false');
+}
+
+function openPortMenu() {
+  portMenu.hidden = false;
+  detectBtn.setAttribute('aria-expanded', 'true');
+}
+
+function addNote(text) {
+  const note = document.createElement('div');
+  note.className = 'note';
+  note.textContent = text;
+  portMenu.appendChild(note);
+}
+
+function renderPortMenu({ ports, hidden }) {
+  portMenu.replaceChildren();
+  let lastGroup = null;
+  for (const port of ports) {
+    if (port.group !== lastGroup) {
+      lastGroup = port.group;
+      const header = document.createElement('div');
+      header.className = 'group';
+      header.textContent = GROUP_TITLES[port.group] ?? port.group;
+      portMenu.appendChild(header);
+    }
+    const item = document.createElement('div');
+    item.className = 'item';
+    item.setAttribute('role', 'option');
+    if (port.path === pathInput.value.trim()) item.classList.add('active');
+    const pathEl = document.createElement('div');
+    pathEl.className = 'path';
+    pathEl.textContent = port.path;
+    const detailEl = document.createElement('div');
+    detailEl.className = 'detail';
+    detailEl.textContent = port.detail;
+    item.append(pathEl, detailEl);
+    item.addEventListener('click', () => {
+      if (pathInput.value.trim() !== port.path) state.framingChosen = false;
+      pathInput.value = port.path;
+      updateControls();
+      closePortMenu();
+      pathInput.focus();
+    });
+    portMenu.appendChild(item);
+  }
+
+  if (ports.length === 0) addNote('No serial ports found. Check the device is plugged in, or type a path.');
+  const hiddenParts = [];
+  if (hidden.placeholders) hiddenParts.push(`${hidden.placeholders} empty ttyS placeholder${hidden.placeholders === 1 ? '' : 's'}`);
+  if (hidden.terminals) hiddenParts.push(`${hidden.terminals} terminal session${hidden.terminals === 1 ? '' : 's'}`);
+  if (hiddenParts.length) addNote(`Hidden: ${hiddenParts.join(', ')}.`);
+}
+
+detectBtn.addEventListener('click', async (event) => {
+  event.stopPropagation();
+  if (!portMenu.hidden) {
+    closePortMenu();
+    return;
+  }
+  detectBtn.disabled = true;
+  detectBtn.textContent = 'Detecting…';
+  try {
+    renderPortMenu(await window.uartAPI.listPorts());
+  } catch (err) {
+    portMenu.replaceChildren();
+    addNote(`Detection failed: ${cleanIpcError(err)}`);
+  } finally {
+    detectBtn.disabled = false;
+    detectBtn.textContent = 'Detect';
+  }
+  openPortMenu();
+});
+
+// Close the menu on outside click or Escape
+document.addEventListener('click', (event) => {
+  if (!portMenu.hidden && !portMenu.contains(event.target)) closePortMenu();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !portMenu.hidden) closePortMenu();
+});
+
+// ---- Baud rate detection ----
+
+function framingLabel(c) {
+  return `${c.dataBits}${c.parity[0].toUpperCase()}${c.stopBits}`;
+}
+
+window.uartAPI.onBaudProgress((p) => {
+  baudProgressBar.style.width = `${Math.round(p.percentage)}%`;
+  baudProgressText.textContent = p.percentage >= 100
+    ? 'Finishing…'
+    : `Testing ${p.baudRate} baud (${p.current}/${p.total})`;
+});
+
+baudDetectBtn.addEventListener('click', async () => {
+  const config = { path: currentPath() };
+
+  state.detectingBaud = true;
+  updateControls();
+  baudDetectBtn.textContent = 'Detecting…';
+  baudProgressBar.style.width = '0%';
+  baudProgressText.textContent = 'Starting…';
+  baudProgress.hidden = false;
+  logToScreen('INFO', `Detecting baud rate on ${config.path} (probing at 8N1, which also finds 7-bit devices). The device must be sending data…`);
+
+  try {
+    const { best, candidates, tested } = await window.uartAPI.detectBaud(config);
+    if (!best) {
+      logToScreen('ERROR', `No readable data at any of ${tested} baud rates. Is the device sending, and are data bits/parity right?`);
+      return;
+    }
+    baudInput.value = String(best.baudRate);
+    const confident = best.score >= CONFIDENT_SCORE;
+    logToScreen(
+      confident ? 'STATUS' : 'INFO',
+      `${confident ? 'Detected' : 'Best guess (low confidence)'}: ${best.baudRate} baud, score ${best.score.toFixed(2)}`
+    );
+    // The bit pattern may already reveal 7-bit framing: prefill step 3 as a suggestion to confirm
+    if (best.framingHint) {
+      const hint = framingLabel({ ...best.framingHint, stopBits: 1 });
+      if (!state.framingChosen) {
+        dataBitsSelect.value = String(best.framingHint.dataBits);
+        paritySelect.value = best.framingHint.parity;
+        logToScreen('INFO', `The bit pattern suggests ${hint} framing. Prefilled step 3 — confirm it with its Detect button.`);
+      } else {
+        logToScreen('INFO', `The bit pattern suggests ${hint} framing (step 3 is set to ${dataBitsSelect.value}${paritySelect.value[0].toUpperCase()}1).`);
+      }
+    }
+    // Rates scoring within a hair of the best can't be told apart: say so instead of implying certainty
+    const tied = candidates.filter((c) => best.score - c.score < 0.02);
+    if (tied.length > 1) {
+      logToScreen('INFO', `${tied.map((c) => c.baudRate).join(', ')} baud all look equally good. The port may ignore the baud rate (e.g. a virtual port) — pick the device's documented rate.`);
+    }
+    candidates.forEach((c, i) => {
+      const preview = c.sample.replace(/[\r\n]+/g, ' ⏎ ').trim();
+      const hintText = c.framingHint ? ` · looks ${framingLabel({ ...c.framingHint, stopBits: 1 })}` : '';
+      logToScreen('INFO', `#${i + 1} ${c.baudRate} baud · score ${c.score.toFixed(2)}${hintText} · "${preview}"`);
+    });
+  } catch (err) {
+    logToScreen('ERROR', cleanIpcError(err));
+  } finally {
+    state.detectingBaud = false;
+    baudDetectBtn.textContent = 'Detect';
+    baudProgress.hidden = true;
+    updateControls();
+  }
+});
+
+// ---- Framing (data bits / parity) detection ----
+
+window.uartAPI.onFramingProgress((p) => {
+  const what = p.stage === 'capture' ? `Listening at ${p.framing}` : `Confirming ${p.framing}`;
+  framingProgressText.textContent = `${what}… ${p.bytes} byte${p.bytes === 1 ? '' : 's'} received`;
+});
+
+framingDetectBtn.addEventListener('click', async () => {
+  const config = { path: currentPath(), baudRate: baudInput.value.trim() };
+
+  state.detectingFraming = true;
+  updateControls();
+  framingDetectBtn.textContent = 'Detecting…';
+  framingProgressText.textContent = 'Opening port…';
+  framingProgress.hidden = false;
+  logToScreen('INFO', `Detecting data bits and parity on ${config.path} at ${config.baudRate} baud. Keep the device sending data…`);
+
+  try {
+    const r = await window.uartAPI.detectFraming(config);
+    if (!r.detected) {
+      logToScreen('ERROR', r.reason);
+      return;
+    }
+    dataBitsSelect.value = String(r.dataBits);
+    paritySelect.value = r.parity;
+    state.framingChosen = true;
+    const label = framingLabel(r);
+    logToScreen(r.confidence === 'low' ? 'INFO' : 'STATUS', `Detected ${label} (${r.confidence} confidence)${r.confidence === 'low' ? ' — treat as a guess' : ''}`);
+    logToScreen('INFO', r.reason);
+    for (const note of r.notes) logToScreen('INFO', note);
+    if (r.sample) logToScreen('INFO', `Sample: "${r.sample.replace(/[\r\n]+/g, ' ⏎ ').trim().slice(0, 160)}"`);
+  } catch (err) {
+    logToScreen('ERROR', cleanIpcError(err));
+  } finally {
+    state.detectingFraming = false;
+    framingDetectBtn.textContent = 'Detect';
+    framingProgress.hidden = true;
+    updateControls();
+  }
+});
+
+// Show which uart.js is in use (npm package vs. local checkout) and enable what it supports
+window.uartAPI.libInfo().then((info) => {
+  state.lib = info;
+  libLabel.textContent = `uart.js ${info.version} · ${info.source === 'local' ? 'local' : 'npm'}`;
+  libLabel.title = info.path;
+  updateControls();
+});
+
+updateControls();

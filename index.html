@@ -1,45 +1,135 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
   <title>UART Interface</title>
-  <style>
-    body { font-family: sans-serif; padding: 20px; background: #f4f4f9; }
-    .form-group { margin-bottom: 10px; }
-    label { display: inline-block; width: 100px; }
-    input, select { padding: 5px; width: 200px; }
-    button { padding: 8px 15px; background: #007bff; color: white; border: none; cursor: pointer; margin-top: 10px;}
-    button:hover { background: #0056b3; }
-    textarea { width: 100%; height: 250px; margin-top: 20px; font-family: monospace; background: #1e1e1e; color: #00ff00; padding: 10px; }
-  </style>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <h2>UART Connection</h2>
-  
-  <div class="form-group">
-    <label for="path">Port Path:</label>
-    <input type="text" id="path" value="/dev/ttyUSB0" placeholder="e.g. COM3 or /dev/ttyUSB0">
+  <!-- Soft colour glows behind the glass panels -->
+  <div class="backdrop" aria-hidden="true">
+    <span class="glow glow-a"></span>
+    <span class="glow glow-b"></span>
+    <span class="glow glow-c"></span>
   </div>
-  <div class="form-group">
-    <label for="baudRate">Baud Rate:</label>
-    <input type="number" id="baudRate" value="9600">
-  </div>
-  <div class="form-group">
-    <label for="dataBits">Data Bits:</label>
-    <input type="number" id="dataBits" value="8">
-  </div>
-  <div class="form-group">
-    <label for="parity">Parity:</label>
-    <select id="parity">
-      <option value="none">None</option>
-      <option value="even">Even</option>
-      <option value="odd">Odd</option>
-    </select>
-  </div>
-  
-  <button id="connectBtn">Connect & Listen</button>
 
-  <textarea id="output" readonly placeholder="Incoming data will appear here..."></textarea>
+  <header class="glass topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <h1>UART Interface</h1>
+        <p class="subtitle">Serial monitor powered by <span id="libLabel">uart.js</span></p>
+      </div>
+    </div>
+    <div id="statusPill" class="status-pill" data-state="disconnected" role="status">
+      <span class="dot"></span><span id="statusText">Disconnected</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="glass panel settings" aria-labelledby="settingsTitle">
+      <h2 id="settingsTitle">Connection</h2>
+
+      <ol class="steps">
+        <!-- Step 1: which port -->
+        <li class="step" id="step1" data-status="current">
+          <span class="step-badge" aria-hidden="true">1</span>
+          <div class="step-content">
+            <label for="path" class="step-title">Port</label>
+            <p class="step-help">Plug in the serial adapter, then Detect and pick it.</p>
+            <div class="port-picker">
+              <input type="text" id="path" value="" placeholder="e.g. /dev/ttyUSB0 or COM3" autocomplete="off" spellcheck="false">
+              <button type="button" id="detectBtn" class="btn btn-ghost" aria-haspopup="listbox" aria-expanded="false">Detect</button>
+              <div id="portMenu" class="port-menu" role="listbox" hidden></div>
+            </div>
+          </div>
+        </li>
+
+        <!-- Step 2: speed -->
+        <li class="step" id="step2" data-status="pending">
+          <span class="step-badge" aria-hidden="true">2</span>
+          <div class="step-content">
+            <label for="baudRate" class="step-title">Baud rate</label>
+            <p class="step-help">Detect while the device is sending, or enter its documented rate.</p>
+            <div class="input-row">
+              <input type="number" id="baudRate" value="" min="1" placeholder="e.g. 115200" list="baudRates">
+              <button type="button" id="baudDetectBtn" class="btn btn-ghost">Detect</button>
+            </div>
+            <div id="baudProgress" class="progress" hidden>
+              <div class="progress-track"><div id="baudProgressBar" class="progress-bar"></div></div>
+              <span id="baudProgressText" class="progress-text"></span>
+            </div>
+            <datalist id="baudRates">
+              <option value="1200"></option><option value="2400"></option><option value="4800"></option>
+              <option value="9600"></option><option value="19200"></option><option value="38400"></option>
+              <option value="57600"></option><option value="115200"></option><option value="230400"></option>
+              <option value="460800"></option><option value="921600"></option>
+            </datalist>
+          </div>
+        </li>
+
+        <!-- Step 3: framing -->
+        <li class="step" id="step3" data-status="pending">
+          <span class="step-badge" aria-hidden="true">3</span>
+          <div class="step-content">
+            <span class="step-title">Data bits &amp; parity</span>
+            <p class="step-help">Most devices use 8N1. Detect needs real hardware sending data.</p>
+            <div class="field-row framing-row">
+              <div class="field">
+                <label for="dataBits">Data bits</label>
+                <select id="dataBits">
+                  <option value="5">5</option><option value="6">6</option>
+                  <option value="7">7</option><option value="8" selected>8</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="parity">Parity</label>
+                <select id="parity">
+                  <option value="none">None</option>
+                  <option value="even">Even</option>
+                  <option value="odd">Odd</option>
+                </select>
+              </div>
+              <button type="button" id="framingDetectBtn" class="btn btn-ghost">Detect</button>
+            </div>
+            <p id="framingHint" class="form-hint" role="status" hidden></p>
+            <div id="framingProgress" class="progress" hidden>
+              <div class="progress-track"><div class="progress-bar indeterminate"></div></div>
+              <span id="framingProgressText" class="progress-text"></span>
+            </div>
+          </div>
+        </li>
+
+        <!-- Step 4: connect -->
+        <li class="step" id="step4" data-status="pending">
+          <span class="step-badge" aria-hidden="true">4</span>
+          <div class="step-content">
+            <span class="step-title">Connect</span>
+            <p class="step-help">Open the port and watch the monitor.</p>
+            <div class="actions">
+              <button id="connectBtn" class="btn btn-primary">Connect &amp; Listen</button>
+              <button id="disconnectBtn" class="btn btn-ghost" disabled>Disconnect</button>
+            </div>
+            <p id="formHint" class="form-hint" role="status" hidden></p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="glass panel monitor" aria-labelledby="monitorTitle">
+      <div class="monitor-head">
+        <h2 id="monitorTitle">Monitor</h2>
+        <div class="monitor-tools">
+          <span id="lineCount" class="muted">0 lines</span>
+          <button type="button" id="clearBtn" class="btn btn-ghost btn-small">Clear</button>
+        </div>
+      </div>
+      <div id="output" class="output" role="log" aria-live="polite" tabindex="0">
+        <div class="empty">Incoming data will appear here…</div>
+      </div>
+    </section>
+  </main>
 
   <script src="renderer.js"></script>
 </body>

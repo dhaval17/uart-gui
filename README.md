@@ -92,14 +92,40 @@ If you want to clone this repository and modify the GUI:
 
 1. Clone the repository and navigate into the folder.
 2. Install dependencies:
-```bash
-npm install
+   ```bash
+   npm install
+   ```
+3. Run the app with the `@dhaval/uart.js` version installed from npm (disables the Linux sandbox for easy local testing):
+   ```bash
+   npm start
+   ```
 
+### Developing against a local uart.js
+
+To change the library and the GUI together without publishing to npm, check out
+[uart.js](https://github.com/dhaval17/uart.js) next to this repository and install its dependencies:
+
+```text
+Github/
+├── uart.js/     # npm install here once
+└── uart-gui/
 ```
 
+Then start the GUI with:
 
-3. Run the app locally (disables the Linux sandbox for easy local testing):
 ```bash
-npm start
-
+npm run dev
 ```
+
+This rebuilds `../uart.js` (`npm run build`) and launches the app with it loaded instead of
+the npm package; the terminal prints `[uart-gui] Using local uart.js from ...` to confirm.
+After editing uart.js, close the app and run `npm run dev` again.
+
+If your checkout lives elsewhere, point to it explicitly:
+
+```bash
+UART_JS_PATH=/path/to/uart.js npm run dev
+```
+
+`package.json` keeps depending on the published `@dhaval/uart.js`, so `npm install` and
+`npm publish` are unaffected.
