@@ -303,3 +303,14 @@ ipcMain.handle('save-log', async (_event, text) => {
 ipcMain.handle('copy-text', (_event, text) => {
   clipboard.writeText(String(text));
 });
+
+// Line endings appended by the send box
+const LINE_ENDINGS = { none: '', lf: '\n', cr: '\r', crlf: '\r\n' };
+
+// Sends text (plus the chosen line ending) to the connected port. Resolves with bytes written.
+ipcMain.handle('send-data', async (_event, { text, lineEnding }) => {
+  if (!uart || !uart.isOpen()) throw new Error('Not connected.');
+  const payload = String(text ?? '') + (LINE_ENDINGS[lineEnding] ?? '');
+  if (payload.length === 0) return 0;
+  return uart.write(payload, { timeoutMs: 3000 });
+});

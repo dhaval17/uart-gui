@@ -3,10 +3,41 @@
 A simple Electron-based desktop application to visually test and monitor serial connections using the [@dhaval/uart.js](https://www.npmjs.com/package/@dhaval/uart.js) module.
 
 ## Features
-* **Visual Interface:** Easy-to-use form to configure your serial port connection.
-* **Real-time Monitoring:** View incoming UART data in a scrolling text area.
-* **Configurable:** Set your specific Port Path, Baud Rate, Data Bits, and Parity.
+* **Guided setup:** numbered steps — Port → Baud rate → Data bits & parity → Connect.
+* **Port detection:** lists serial adapters (and socat pseudo-terminals), hiding empty `ttyS` placeholders and terminal sessions.
+* **Baud rate detection:** waits for the device to send, then sweeps the common rates and picks the one that yields readable text.
+* **Data bits & parity detection:** infers 7E1, 7O1, 7N1, 8N1, 8E1 or 8O1 from the received bits (needs real hardware).
+* **Live monitor:** text view that shows prompts without a trailing newline, or a hex dump; auto-scroll, copy, save, and right-click to copy a selection.
+* **Send box:** choose the line ending (None, LF, CR, CR+LF), with ↑/↓ command history.
 * **Cross-Platform:** Works on Linux, Windows, and macOS.
+
+---
+
+## Screenshots
+
+Captured on a real router console over a CH340 USB-serial adapter.
+
+**1. Pick the port** — Detect lists the serial adapters found.
+
+![Port detection dropdown listing /dev/ttyUSB0](screenshots/01-select-port.png)
+
+**2. Detect the baud rate** — the device must be sending (e.g. booting or printing logs); each common rate is tried in turn.
+
+![Baud rate detection in progress](screenshots/02-baud-detecting.png)
+
+![Baud rate detected as 115200, with garbage at the wrong rates for comparison](screenshots/03-baud-detected.png)
+
+**3. Detect data bits & parity** — inferred from the received bits.
+
+![Data bits and parity detected as 8N1](screenshots/04-framing-detected.png)
+
+**4. Connect and press Enter** — the router's shell prompt appears.
+
+![Connected, showing the root shell prompt](screenshots/05-connected-prompt.png)
+
+**5. Send a command** — `id` and its output.
+
+![The id command sent and its output uid=0(root) gid=0(root)](screenshots/06-id-command.png)
 
 ---
 

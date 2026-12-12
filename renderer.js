@@ -23,6 +23,10 @@ const lineCount = document.getElementById('lineCount');
 const statusPill = document.getElementById('statusPill');
 const statusText = document.getElementById('statusText');
 const steps = [1, 2, 3, 4].map((n) => document.getElementById(`step${n}`));
+const sendForm = document.getElementById('sendForm');
+const sendInput = document.getElementById('sendInput');
+const sendBtn = document.getElementById('sendBtn');
+const lineEndingSelect = document.getElementById('lineEnding');
 const libLabel = document.getElementById('libLabel');
 
 const GROUP_TITLES = { hardware: 'Serial devices', virtual: 'Pseudo-terminals' };
@@ -107,6 +111,14 @@ function updateControls() {
   else if (busy) connectReason = detecting ? 'Wait for detection to finish.' : 'Busy…';
   setEnabled(connectBtn, connectReason);
   connectBtn.textContent = state.connectedPath ? 'Reconnect' : 'Connect & Listen';
+
+  // Send box: only while connected
+  const canSend = Boolean(state.connectedPath) && !state.connecting && !state.disconnecting;
+  sendInput.disabled = !canSend;
+  sendBtn.disabled = !canSend;
+  sendInput.placeholder = canSend
+    ? 'Type and press Enter to send · ↑/↓ for history'
+    : 'Connect to send data…';
 
   // Disconnect
   setEnabled(disconnectBtn, !state.connectedPath ? 'Not connected.' : (state.connecting || state.disconnecting) ? 'Busy…' : null);
@@ -316,6 +328,8 @@ connectBtn.addEventListener('click', async () => {
   } finally {
     state.connecting = false;
     updateControls();
+    // Ready to type straight away
+    if (state.connectedPath) sendInput.focus();
   }
 });
 
@@ -450,7 +464,7 @@ window.uartAPI.onBaudProgress((p) => {
     }
     const secs = Math.floor(p.elapsedMs / 1000);
     baudProgressBar.style.width = `${Math.round((p.elapsedMs / p.timeoutMs) * 100)}%`;
-    baudProgressText.textContent = `Waiting for the device to send… press a button on it (${secs}s / ${Math.round(p.timeoutMs / 1000)}s)`;
+    baudProgressText.textContent = `Waiting for data — press a button on the device (${secs}s/${Math.round(p.timeoutMs / 1000)}s)`;
     return;
   }
   if (state.baudWaiting) {
@@ -461,7 +475,7 @@ window.uartAPI.onBaudProgress((p) => {
   baudProgressBar.style.width = `${Math.round(p.percentage)}%`;
   baudProgressText.textContent = p.percentage >= 100
     ? 'Finishing…'
-    : `Testing ${p.baudRate} baud (${p.current}/${p.total}) — keep the device sending`;
+    : `Testing ${p.baudRate} baud (${p.current}/${p.total})…`;
 });
 
 baudDetectBtn.addEventListener('click', async () => {
@@ -578,6 +592,87 @@ window.uartAPI.libInfo().then((info) => {
   libLabel.textContent = `uart.js ${info.version} · ${info.source === 'local' ? 'local' : 'npm'}`;
   libLabel.title = info.path;
   updateControls();
+});
+
+// ---- Send box ----
+
+const LINE_ENDING_LABELS = { none: '', lf: 'LF', cr: 'CR', crlf: 'CR+LF' };
+const HISTORY_KEY = 'uart-gui.sendHistory';
+const LINE_ENDING_KEY = 'uart-gui.lineEnding';
+const MAX_HISTORY = 100;
+
+/** Previously sent commands, oldest first; persisted between launches. */
+let sendHistory = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    return Array.isArray(saved) ? saved.filter((s) => typeof s === 'string').slice(-MAX_HISTORY) : [];
+  } catch {
+    return [];
+  }
+})();
+/** Position while browsing history with ↑/↓; equal to sendHistory.length when editing a new line. */
+let historyIndex = sendHistory.length;
+/** What was typed before browsing history, restored when ↓ returns past the newest entry. */
+let historyDraft = '';
+
+const savedEnding = localStorage.getItem(LINE_ENDING_KEY);
+if (savedEnding && savedEnding in LINE_ENDING_LABELS) lineEndingSelect.value = savedEnding;
+lineEndingSelect.addEventListener('change', () => {
+  localStorage.setItem(LINE_ENDING_KEY, lineEndingSelect.value);
+  sendInput.focus();
+});
+
+function setInputFromHistory(value) {
+  sendInput.value = value;
+  // Put the caret at the end, like a shell
+  requestAnimationFrame(() => sendInput.setSelectionRange(value.length, value.length));
+}
+
+sendInput.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowUp') {
+    if (historyIndex === 0) return;
+    event.preventDefault();
+    if (historyIndex === sendHistory.length) historyDraft = sendInput.value;
+    historyIndex--;
+    setInputFromHistory(sendHistory[historyIndex]);
+  } else if (event.key === 'ArrowDown') {
+    if (historyIndex >= sendHistory.length) return;
+    event.preventDefault();
+    historyIndex++;
+    setInputFromHistory(historyIndex === sendHistory.length ? historyDraft : sendHistory[historyIndex]);
+  }
+});
+
+function rememberSent(text) {
+  if (text && sendHistory[sendHistory.length - 1] !== text) {
+    sendHistory.push(text);
+    if (sendHistory.length > MAX_HISTORY) sendHistory = sendHistory.slice(-MAX_HISTORY);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(sendHistory));
+  }
+  historyIndex = sendHistory.length;
+  historyDraft = '';
+}
+
+let sending = false;
+sendForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (sending || sendInput.disabled) return;
+  const text = sendInput.value;
+  const lineEnding = lineEndingSelect.value;
+  if (text === '' && lineEnding === 'none') return; // nothing to send
+
+  sending = true;
+  try {
+    await window.uartAPI.send(text, lineEnding);
+    monitor.log('SENT', text, LINE_ENDING_LABELS[lineEnding]);
+    rememberSent(text);
+    sendInput.value = '';
+  } catch (err) {
+    logToScreen('ERROR', `Send failed: ${cleanIpcError(err)}`);
+  } finally {
+    sending = false;
+    sendInput.focus();
+  }
 });
 
 updateControls();

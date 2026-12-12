@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('uartAPI', {
   saveLog: (text) => ipcRenderer.invoke('save-log', text),
   /** Copies `text` to the clipboard. */
   copyText: (text) => ipcRenderer.invoke('copy-text', text),
+  /** Sends `text` plus a line ending ('none' | 'lf' | 'cr' | 'crlf'); resolves with bytes written. */
+  send: (text, lineEnding) => ipcRenderer.invoke('send-data', { text, lineEnding }),
   onError: (callback) => ipcRenderer.on('uart-error', (_event, value) => callback(value)),
   onClosed: (callback) => ipcRenderer.on('uart-closed', (_event, value) => callback(value)),
 });

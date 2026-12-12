@@ -37,7 +37,7 @@
           <span class="step-badge" aria-hidden="true">1</span>
           <div class="step-content">
             <label for="path" class="step-title">Port</label>
-            <p class="step-help">Plug in the serial adapter, then Detect and pick it.</p>
+            <p class="step-help">Plug in the adapter, then Detect and pick it.</p>
             <div class="port-picker">
               <input type="text" id="path" value="" placeholder="e.g. /dev/ttyUSB0 or COM3" autocomplete="off" spellcheck="false">
               <button type="button" id="detectBtn" class="btn btn-ghost" aria-haspopup="listbox" aria-expanded="false">Detect</button>
@@ -51,9 +51,9 @@
           <span class="step-badge" aria-hidden="true">2</span>
           <div class="step-content">
             <label for="baudRate" class="step-title">Baud rate</label>
-            <p class="step-help">Detect, then make the device send (e.g. press a button), or enter its documented rate. Data bits &amp; parity aren't needed yet.</p>
+            <p class="step-help">Detect while the device sends (e.g. press a button), or type its rate.</p>
             <div class="input-row">
-              <input type="number" id="baudRate" value="" min="1" placeholder="e.g. 115200" list="baudRates">
+              <input type="number" id="baudRate" value="" min="1" placeholder="e.g. 9600" list="baudRates">
               <button type="button" id="baudDetectBtn" class="btn btn-ghost">Detect</button>
             </div>
             <div id="baudProgress" class="progress" hidden>
@@ -74,7 +74,7 @@
           <span class="step-badge" aria-hidden="true">3</span>
           <div class="step-content">
             <span class="step-title">Data bits &amp; parity</span>
-            <p class="step-help">Most devices use 8N1. Detect needs real hardware sending data.</p>
+            <p class="step-help">Usually 8N1. Detect needs real hardware sending data.</p>
             <div class="field-row framing-row">
               <div class="field">
                 <label for="dataBits">Data bits</label>
@@ -138,6 +138,16 @@
         <div id="output" class="output" role="log" aria-live="polite" tabindex="0"></div>
         <button type="button" id="jumpBtn" class="btn btn-primary btn-small jump" hidden>↓ New data</button>
       </div>
+      <form id="sendForm" class="send-bar" autocomplete="off">
+        <input type="text" id="sendInput" class="send-input" spellcheck="false" aria-label="Text to send" placeholder="Connect to send data…">
+        <select id="lineEnding" class="line-ending" aria-label="Line ending" title="Appended to each send">
+          <option value="none">No ending</option>
+          <option value="lf">LF \n</option>
+          <option value="cr" selected>CR \r</option>
+          <option value="crlf">CR+LF \r\n</option>
+        </select>
+        <button type="submit" id="sendBtn" class="btn btn-primary">Send</button>
+      </form>
     </section>
   </main>
 

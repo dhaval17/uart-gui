@@ -183,6 +183,8 @@ input[type=number]::-webkit-inner-spin-button { opacity: 0.4; }
 /* ---------- Input with an inline button ---------- */
 .input-row { display: flex; gap: 8px; }
 .input-row input { flex: 1; min-width: 0; }
+/* Detect buttons keep one width, so "Detecting…" doesn't squeeze the field beside them */
+.input-row .btn, .port-picker .btn, .framing-row .btn { min-width: 108px; }
 
 /* ---------- Progress (baud detection) ---------- */
 .progress { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
@@ -231,6 +233,15 @@ input[type=number]::-webkit-inner-spin-button { opacity: 0.4; }
 .output-wrap { position: relative; flex: 1; min-height: 0; display: flex; }
 .output-wrap .output { flex: 1; }
 .jump { position: absolute; right: 18px; bottom: 14px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45); }
+
+/* Send box */
+.send-bar { display: flex; gap: 8px; margin: 0; }
+.send-input { flex: 1; min-width: 0; font-family: var(--mono); font-size: 13px; }
+.line-ending { width: auto; flex: none; font-size: 13px; }
+.send-bar .btn { flex: none; }
+.line.sent .tag { color: var(--accent-2); }
+.line.sent .msg { color: #c7d2fe; }
+.line.sent .ending { color: var(--muted); margin-left: 6px; font-size: 11px; user-select: none; }
 
 /* Text / Hex switch */
 .segmented { display: inline-flex; padding: 2px; border-radius: 9px; background: rgba(255, 255, 255, 0.06); border: 1px solid var(--glass-border); }

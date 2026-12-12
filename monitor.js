@@ -76,9 +76,12 @@
 
     // ---- Public API ----
 
-    /** Adds an app message (INFO, STATUS, ERROR, ...). */
-    log(tag, message) {
-      this.push({ kind: 'log', tag, message, time: Date.now() });
+    /**
+     * Adds an app message (INFO, STATUS, ERROR, SENT, ...). An optional `suffix` (e.g. a line-ending
+     * marker) is shown dimmed after the message and is not part of a text selection.
+     */
+    log(tag, message, suffix = '') {
+      this.push({ kind: 'log', tag, message, suffix, time: Date.now() });
     }
 
     /** Adds received bytes. */
@@ -120,7 +123,8 @@
           const time = line.querySelector('.time').textContent;
           const tag = line.querySelector('.tag').textContent;
           const msg = line.querySelector('.msg').textContent;
-          return `${time} ${tag.padEnd(6)} ${msg}`;
+          const suffix = line.querySelector('.ending')?.textContent;
+          return `${time} ${tag.padEnd(6)} ${msg}${suffix ? ` [${suffix}]` : ''}`;
         })
         .join('\n');
     }
@@ -176,7 +180,13 @@
       if (empty) empty.remove();
       if (event.kind === 'log') {
         this.closeOpenLine();
-        this.appendLine(event.tag, event.message, event.time);
+        const { msg } = this.appendLine(event.tag, event.message, event.time);
+        if (event.suffix) {
+          const suffix = document.createElement('span');
+          suffix.className = 'ending';
+          suffix.textContent = event.suffix;
+          msg.after(suffix);
+        }
       } else if (this.mode === 'hex') {
         this.renderHex(event);
       } else {
