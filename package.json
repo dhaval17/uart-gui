@@ -23,7 +23,7 @@
   },
   "homepage": "https://github.com/dhaval17/uart-gui#readme",
   "dependencies": {
-    "@dhaval/uart.js": "^1.3.0",
+    "@dhaval/uart.js": "^1.4.0",
     "electron": "^43.2.0"
   }
 }
