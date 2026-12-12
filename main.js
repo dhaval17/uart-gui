@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, clipboard } = require('electron');
+const fs = require('fs/promises');
 const path = require('path');
 
 // In development (`npm run dev`) UART_JS_PATH points at a local uart.js checkout,
@@ -112,7 +113,21 @@ ipcMain.handle('connect-uart', async (_event, config) => {
     parity: config.parity || 'none',
   });
 
-  port.on('line', (line) => sendToWindow('uart-data', line));
+  // Forward raw bytes (not lines) so prompts without a newline show up too. Chunks are
+  // batched briefly to keep IPC traffic low on fast streams.
+  let pending = [];
+  let flushTimer = null;
+  const flush = () => {
+    flushTimer = null;
+    if (pending.length === 0) return;
+    sendToWindow('uart-bytes', Buffer.concat(pending));
+    pending = [];
+  };
+  port.on('data', (chunk) => {
+    pending.push(chunk);
+    if (!flushTimer) flushTimer = setTimeout(flush, 25);
+  });
+  port.on('close', flush);
   port.on('error', (err) => sendToWindow('uart-error', err.message));
   port.on('close', () => {
     // Only report closes of the active port (e.g. device unplugged)
@@ -269,4 +284,22 @@ ipcMain.handle('detect-framing', async (event, config) => {
   } finally {
     analyzing = false;
   }
+});
+
+// Saves the monitor contents to a file chosen by the user. Resolves with the path, or null if cancelled.
+ipcMain.handle('save-log', async (_event, text) => {
+  const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19);
+  const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+    title: 'Save monitor log',
+    defaultPath: `uart-log-${stamp}.txt`,
+    filters: [{ name: 'Text files', extensions: ['txt', 'log'] }, { name: 'All files', extensions: ['*'] }],
+  });
+  if (canceled || !filePath) return null;
+  await fs.writeFile(filePath, text.endsWith('\n') ? text : `${text}\n`, 'utf8');
+  return filePath;
+});
+
+// Copies text to the system clipboard
+ipcMain.handle('copy-text', (_event, text) => {
+  clipboard.writeText(String(text));
 });

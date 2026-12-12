@@ -164,44 +164,129 @@ baudInput.addEventListener('input', updateControls);
 
 // ---- Monitor ----
 
-let totalLines = 0;
+const viewTextBtn = document.getElementById('viewTextBtn');
+const viewHexBtn = document.getElementById('viewHexBtn');
+const autoScrollBtn = document.getElementById('autoScrollBtn');
+const copyBtn = document.getElementById('copyBtn');
+const saveBtn = document.getElementById('saveBtn');
+const jumpBtn = document.getElementById('jumpBtn');
+const toast = document.getElementById('toast');
 
-function updateLineCount() {
-  lineCount.textContent = `${totalLines} line${totalLines === 1 ? '' : 's'}`;
+const monitor = new window.Monitor(output, {
+  maxLines: MAX_LINES,
+  onChange: () => {
+    const n = monitor.lineCount;
+    lineCount.textContent = `${n} line${n === 1 ? '' : 's'}`;
+  },
+  // Content arrived while scrolled up or paused: offer a way back to the latest data
+  onNewDataHidden: () => {
+    jumpBtn.hidden = false;
+  },
+});
+monitor.rerender(); // shows the empty-state hint
+
+// Appends an app message (INFO, STATUS, ERROR, …) to the monitor
+function logToScreen(tag, message) {
+  monitor.log(tag, message);
 }
 
-// Appends a tagged, timestamped line to the monitor
-function logToScreen(prefix, message) {
-  const empty = output.querySelector('.empty');
-  if (empty) empty.remove();
-
-  // Only auto-scroll if the user is already at the bottom (so scrolling back to read isn't interrupted)
-  const atBottom = output.scrollHeight - output.scrollTop - output.clientHeight < 24;
-
-  const line = document.createElement('div');
-  line.className = `line ${prefix.toLowerCase()}`;
-  const time = document.createElement('span');
-  time.className = 'time';
-  time.textContent = new Date().toLocaleTimeString([], { hour12: false });
-  const tag = document.createElement('span');
-  tag.className = 'tag';
-  tag.textContent = prefix;
-  const msg = document.createElement('span');
-  msg.className = 'msg';
-  msg.textContent = message;
-  line.append(time, tag, msg);
-  output.appendChild(line);
-
-  totalLines++;
-  while (output.childElementCount > MAX_LINES) output.firstElementChild.remove();
-  updateLineCount();
-  if (atBottom) output.scrollTop = output.scrollHeight;
+// Text / Hex view
+function setView(mode) {
+  monitor.setMode(mode);
+  for (const [btn, m] of [[viewTextBtn, 'text'], [viewHexBtn, 'hex']]) {
+    btn.classList.toggle('active', m === mode);
+    btn.setAttribute('aria-pressed', String(m === mode));
+  }
+  jumpBtn.hidden = true;
 }
+viewTextBtn.addEventListener('click', () => setView('text'));
+viewHexBtn.addEventListener('click', () => setView('hex'));
+
+// Auto-scroll on/off
+autoScrollBtn.addEventListener('click', () => {
+  monitor.autoScroll = !monitor.autoScroll;
+  autoScrollBtn.classList.toggle('on', monitor.autoScroll);
+  autoScrollBtn.setAttribute('aria-pressed', String(monitor.autoScroll));
+  autoScrollBtn.title = monitor.autoScroll ? 'Follow new data' : 'Paused: new data does not scroll the view';
+  if (monitor.autoScroll) {
+    monitor.scrollToBottom();
+    jumpBtn.hidden = true;
+  }
+});
+
+jumpBtn.addEventListener('click', () => {
+  monitor.scrollToBottom();
+  jumpBtn.hidden = true;
+});
+// Hide "New data" once the user scrolls back down themselves
+output.addEventListener('scroll', () => {
+  if (!jumpBtn.hidden && monitor.isAtBottom()) jumpBtn.hidden = true;
+});
 
 clearBtn.addEventListener('click', () => {
-  output.replaceChildren();
-  totalLines = 0;
-  updateLineCount();
+  monitor.clear();
+  jumpBtn.hidden = true;
+});
+
+// Small notice, near the pointer if coordinates are given, else above the monitor's bottom edge
+let toastTimer = null;
+function showToast(message, x, y) {
+  toast.textContent = message;
+  toast.hidden = false;
+  const rect = toast.getBoundingClientRect();
+  if (x === undefined) {
+    const box = output.getBoundingClientRect();
+    x = box.left + box.width / 2 - rect.width / 2;
+    y = box.bottom - rect.height - 16;
+  } else {
+    x = Math.min(x + 12, window.innerWidth - rect.width - 8);
+    y = Math.max(y - rect.height - 8, 8);
+  }
+  toast.style.left = `${x}px`;
+  toast.style.top = `${y}px`;
+  requestAnimationFrame(() => toast.classList.add('show'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.classList.remove('show');
+    setTimeout(() => {
+      toast.hidden = true;
+    }, 200);
+  }, 1200);
+}
+
+copyBtn.addEventListener('click', async () => {
+  const text = monitor.toText();
+  if (!text) {
+    showToast('Nothing to copy');
+    return;
+  }
+  await window.uartAPI.copyText(text);
+  const n = monitor.lineCount;
+  showToast(`Copied ${n} line${n === 1 ? '' : 's'}`);
+});
+
+saveBtn.addEventListener('click', async () => {
+  const text = monitor.toText();
+  if (!text) {
+    showToast('Nothing to save');
+    return;
+  }
+  try {
+    const file = await window.uartAPI.saveLog(text);
+    if (file) showToast(`Saved to ${file.split(/[\\/]/).pop()}`);
+  } catch (err) {
+    logToScreen('ERROR', `Could not save the log: ${cleanIpcError(err)}`);
+  }
+});
+
+// Right-click on selected monitor text copies it
+output.addEventListener('contextmenu', async (event) => {
+  const selection = window.getSelection();
+  const text = selection ? selection.toString() : '';
+  if (!text || !output.contains(selection.anchorNode)) return;
+  event.preventDefault();
+  await window.uartAPI.copyText(text);
+  showToast('Copied', event.clientX, event.clientY);
 });
 
 // Electron prefixes errors thrown in ipcMain.handle with "Error invoking remote method ..."
@@ -248,9 +333,9 @@ disconnectBtn.addEventListener('click', async () => {
   }
 });
 
-// Listen for incoming lines
-window.uartAPI.onData((data) => {
-  logToScreen('DATA', data);
+// Incoming bytes (rendered as text or hex by the monitor)
+window.uartAPI.onBytes((bytes) => {
+  monitor.data(bytes);
 });
 
 // Port closed unexpectedly (e.g. device unplugged)

@@ -119,18 +119,32 @@
 
     <section class="glass panel monitor" aria-labelledby="monitorTitle">
       <div class="monitor-head">
-        <h2 id="monitorTitle">Monitor</h2>
-        <div class="monitor-tools">
+        <div class="monitor-title">
+          <h2 id="monitorTitle">Monitor</h2>
           <span id="lineCount" class="muted">0 lines</span>
-          <button type="button" id="clearBtn" class="btn btn-ghost btn-small">Clear</button>
+        </div>
+        <div class="monitor-tools">
+          <div class="segmented" role="group" aria-label="View">
+            <button type="button" id="viewTextBtn" class="seg active" aria-pressed="true" title="Show received data as text">Text</button>
+            <button type="button" id="viewHexBtn" class="seg" aria-pressed="false" title="Show received data as a hex dump">Hex</button>
+          </div>
+          <button type="button" id="autoScrollBtn" class="btn btn-ghost btn-small toggle on" aria-pressed="true" title="Follow new data">Auto-scroll</button>
+          <button type="button" id="copyBtn" class="btn btn-ghost btn-small" title="Copy the whole log to the clipboard">Copy</button>
+          <button type="button" id="saveBtn" class="btn btn-ghost btn-small" title="Save the log to a file">Save</button>
+          <button type="button" id="clearBtn" class="btn btn-ghost btn-small" title="Clear the monitor">Clear</button>
         </div>
       </div>
-      <div id="output" class="output" role="log" aria-live="polite" tabindex="0">
-        <div class="empty">Incoming data will appear here…</div>
+      <div class="output-wrap">
+        <div id="output" class="output" role="log" aria-live="polite" tabindex="0"></div>
+        <button type="button" id="jumpBtn" class="btn btn-primary btn-small jump" hidden>↓ New data</button>
       </div>
     </section>
   </main>
 
+  <!-- Small "Copied" notice -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="monitor.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

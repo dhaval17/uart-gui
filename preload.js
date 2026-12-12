@@ -17,7 +17,12 @@ contextBridge.exposeInMainWorld('uartAPI', {
   /** Detects data bits and parity; resolves with the uart.js FramingResult. */
   detectFraming: (config) => ipcRenderer.invoke('detect-framing', config),
   onFramingProgress: (callback) => ipcRenderer.on('framing-progress', (_event, value) => callback(value)),
-  onData: (callback) => ipcRenderer.on('uart-data', (_event, value) => callback(value)),
+  /** Raw received bytes (Uint8Array), batched every ~25ms. */
+  onBytes: (callback) => ipcRenderer.on('uart-bytes', (_event, value) => callback(value)),
+  /** Opens a save dialog and writes `text`; resolves with the file path, or null if cancelled. */
+  saveLog: (text) => ipcRenderer.invoke('save-log', text),
+  /** Copies `text` to the clipboard. */
+  copyText: (text) => ipcRenderer.invoke('copy-text', text),
   onError: (callback) => ipcRenderer.on('uart-error', (_event, value) => callback(value)),
   onClosed: (callback) => ipcRenderer.on('uart-closed', (_event, value) => callback(value)),
 });
