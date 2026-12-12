@@ -45,6 +45,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1000,
     height: 780,
+    icon: path.join(__dirname, 'assets', 'icon.png'), // window/taskbar icon (Linux, Windows)
     minWidth: 640,
     minHeight: 560,
     webPreferences: {
