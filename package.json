@@ -6,6 +6,17 @@
   "bin": {
     "uart-gui": "./bin/cli.js"
   },
+  "files": [
+    "main.js",
+    "preload.js",
+    "renderer.js",
+    "monitor.js",
+    "ports.js",
+    "index.html",
+    "styles.css",
+    "assets/",
+    "bin/"
+  ],
   "scripts": {
     "start": "electron . --no-sandbox",
     "dev": "node scripts/dev.js",
