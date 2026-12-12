@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('uartAPI', {
   libInfo: () => ipcRenderer.invoke('lib-info'),
   /** Runs baud rate detection; resolves with `{ best, candidates, tested }`. */
   detectBaud: (config) => ipcRenderer.invoke('detect-baud', config),
+  /** Stops a baud detection that is still waiting for the device to send. */
+  cancelBaudDetect: () => ipcRenderer.invoke('cancel-baud-detect'),
   onBaudProgress: (callback) => ipcRenderer.on('baud-progress', (_event, value) => callback(value)),
   /** Detects data bits and parity; resolves with the uart.js FramingResult. */
   detectFraming: (config) => ipcRenderer.invoke('detect-framing', config),

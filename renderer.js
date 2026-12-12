@@ -42,6 +42,8 @@ const state = {
   disconnecting: false,
   detectingBaud: false,
   detectingFraming: false,
+  /** True while baud detection waits for the device to start sending (it can be cancelled then). */
+  baudWaiting: false,
   /** Step 3 counts as done once framing was detected or chosen by hand (8N1 is only a default). */
   framingChosen: false,
   /** Loaded uart.js; until known, assume features are present (the main process still checks). */
@@ -73,13 +75,16 @@ function updateControls() {
   const detecting = state.detectingBaud || state.detectingFraming;
   const busy = state.connecting || state.disconnecting || detecting;
 
-  // Baud rate Detect
+  // Baud rate Detect (doubles as Cancel while waiting for the device to send)
   let baudDetectReason = null;
-  if (!path) baudDetectReason = 'Set or detect a port path first.';
+  if (state.detectingBaud) baudDetectReason = state.baudWaiting ? null : 'Sweeping baud rates…';
+  else if (!path) baudDetectReason = 'Set or detect a port path first.';
   else if (state.connectedPath === path) baudDetectReason = `Disconnect from ${path} first: detection needs the port to itself.`;
   else if (busy) baudDetectReason = 'Busy…';
-  setEnabled(baudDetectBtn, baudDetectReason,
-    'Listen at each common baud rate and pick the one that yields readable text. The device must be sending data.');
+  setEnabled(baudDetectBtn, baudDetectReason, state.baudWaiting
+    ? 'Stop waiting for the device.'
+    : 'Waits for the device to send, then listens at each common baud rate and picks the one that yields readable text.');
+  baudDetectBtn.textContent = !state.detectingBaud ? 'Detect' : state.baudWaiting ? 'Cancel' : 'Detecting…';
 
   // Framing (data bits / parity) Detect: also needs the baud rate
   let framingDetectReason = null;
@@ -353,27 +358,55 @@ function framingLabel(c) {
 }
 
 window.uartAPI.onBaudProgress((p) => {
+  if (p.stage === 'waiting') {
+    if (!state.baudWaiting) {
+      state.baudWaiting = true;
+      updateControls();
+    }
+    const secs = Math.floor(p.elapsedMs / 1000);
+    baudProgressBar.style.width = `${Math.round((p.elapsedMs / p.timeoutMs) * 100)}%`;
+    baudProgressText.textContent = `Waiting for the device to send… press a button on it (${secs}s / ${Math.round(p.timeoutMs / 1000)}s)`;
+    return;
+  }
+  if (state.baudWaiting) {
+    state.baudWaiting = false;
+    updateControls();
+    logToScreen('INFO', 'Device is sending. Sweeping baud rates — keep it sending for about 15 seconds…');
+  }
   baudProgressBar.style.width = `${Math.round(p.percentage)}%`;
   baudProgressText.textContent = p.percentage >= 100
     ? 'Finishing…'
-    : `Testing ${p.baudRate} baud (${p.current}/${p.total})`;
+    : `Testing ${p.baudRate} baud (${p.current}/${p.total}) — keep the device sending`;
 });
 
 baudDetectBtn.addEventListener('click', async () => {
+  // While waiting for the device, the button is Cancel
+  if (state.detectingBaud) {
+    if (state.baudWaiting) window.uartAPI.cancelBaudDetect();
+    return;
+  }
+
   const config = { path: currentPath() };
 
   state.detectingBaud = true;
   updateControls();
-  baudDetectBtn.textContent = 'Detecting…';
   baudProgressBar.style.width = '0%';
-  baudProgressText.textContent = 'Starting…';
+  baudProgressText.textContent = 'Opening port…';
   baudProgress.hidden = false;
-  logToScreen('INFO', `Detecting baud rate on ${config.path} (probing at 8N1, which also finds 7-bit devices). The device must be sending data…`);
+  logToScreen('INFO', `Detecting baud rate on ${config.path} (probing at 8N1; data bits and parity aren't needed). Waiting for the device to send…`);
 
   try {
-    const { best, candidates, tested } = await window.uartAPI.detectBaud(config);
+    const { outcome, best, candidates, tested, waitedMs } = await window.uartAPI.detectBaud(config);
+    if (outcome === 'cancelled') {
+      logToScreen('INFO', 'Baud rate detection cancelled.');
+      return;
+    }
+    if (outcome === 'silent') {
+      logToScreen('ERROR', `No data from the device in ${Math.round(waitedMs / 1000)}s. Make it send something (e.g. press a button or restart it) and try again.`);
+      return;
+    }
     if (!best) {
-      logToScreen('ERROR', `No readable data at any of ${tested} baud rates. Is the device sending, and are data bits/parity right?`);
+      logToScreen('ERROR', `The device stopped sending before the sweep could sample any of the ${tested} baud rates. Keep it sending for the whole sweep (about 15 seconds).`);
       return;
     }
     baudInput.value = String(best.baudRate);
@@ -407,7 +440,7 @@ baudDetectBtn.addEventListener('click', async () => {
     logToScreen('ERROR', cleanIpcError(err));
   } finally {
     state.detectingBaud = false;
-    baudDetectBtn.textContent = 'Detect';
+    state.baudWaiting = false;
     baudProgress.hidden = true;
     updateControls();
   }

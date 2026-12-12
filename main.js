@@ -142,6 +142,53 @@ ipcMain.handle('lib-info', () => libInfo);
 // 7- and 8-bit frames alike, and uart.js scores 7-bit (7E1/7O1/7N1) data on its low 7 bits and
 // reports a framingHint, so the framing does not need to be known first.
 // Progress is streamed to the window on 'baud-progress'.
+/** Set by 'cancel-baud-detect' to stop waiting for device activity. */
+let baudWaitCancelled = false;
+
+/**
+ * Listens on `portPath` for up to `ms` milliseconds; resolves with the number of bytes seen
+ * (resolving early on the first data). Opens with hupcl: false so closing does not drop DTR,
+ * which would reset some boards. Rejects if the port cannot be opened.
+ */
+async function listenBriefly(portPath, baudRate, ms) {
+  const port = new UartPort({ path: portPath, baudRate, hupcl: false });
+  port.on('error', () => {});
+  await port.open();
+  let bytes = 0;
+  await new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    port.on('data', (d) => {
+      bytes += d.length;
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+  await port.close().catch(() => {});
+  return bytes;
+}
+
+/**
+ * Waits until the device sends anything, so a sweep does not run while it is quiet.
+ * Alternates a fast and a slow probe: a fast receiver can drop everything a slow device
+ * sends (each long bit looks like a framing error), while a slow receiver catches fast devices.
+ */
+async function waitForActivity(portPath, timeoutMs, onTick) {
+  const start = Date.now();
+  const probes = [115200, 1200];
+  for (let i = 0; Date.now() - start < timeoutMs; i++) {
+    if (baudWaitCancelled) return 'cancelled';
+    onTick(Date.now() - start);
+    if ((await listenBriefly(portPath, probes[i % probes.length], 1000)) > 0) return 'active';
+  }
+  return baudWaitCancelled ? 'cancelled' : 'silent';
+}
+
+ipcMain.handle('cancel-baud-detect', () => {
+  baudWaitCancelled = true;
+});
+
+const ACTIVITY_TIMEOUT_MS = 30000;
+
 ipcMain.handle('detect-baud', async (event, config) => {
   const portPath = String(config.path || '').trim();
   if (!portPath) throw new Error('Enter or detect a port path first.');
@@ -150,8 +197,22 @@ ipcMain.handle('detect-baud', async (event, config) => {
     throw new Error(`Disconnect from ${portPath} first: detection needs the port to itself.`);
   }
 
+  const send = (payload) => {
+    if (!event.sender.isDestroyed()) event.sender.send('baud-progress', payload);
+  };
+
   analyzing = true;
+  baudWaitCancelled = false;
   try {
+    // 1) Don't sweep a quiet device: wait for it to send something first
+    const activity = await waitForActivity(portPath, ACTIVITY_TIMEOUT_MS, (elapsed) =>
+      send({ stage: 'waiting', elapsedMs: elapsed, timeoutMs: ACTIVITY_TIMEOUT_MS })
+    );
+    if (activity !== 'active') {
+      return { outcome: activity, waitedMs: ACTIVITY_TIMEOUT_MS, tested: 0, best: null, candidates: [] };
+    }
+
+    // 2) Sweep the common baud rates
     const result = await analyzeUart(portPath, {
       baudRates: COMMON_BAUD_RATES,
       dataBitsList: [8],
@@ -161,17 +222,17 @@ ipcMain.handle('detect-baud', async (event, config) => {
       sampleTimeoutMs: 1200,
       testTimeoutMs: 2500,
       onProgress: (p) => {
-        if (!event.sender.isDestroyed()) {
-          event.sender.send('baud-progress', {
-            current: p.current,
-            total: p.total,
-            percentage: p.percentage,
-            baudRate: p.currentConfig.baudRate,
-          });
-        }
+        send({
+          stage: 'sweep',
+          current: p.current,
+          total: p.total,
+          percentage: p.percentage,
+          baudRate: p.currentConfig.baudRate,
+        });
       },
     });
     return {
+      outcome: 'swept',
       best: result.best ?? null,
       // Top few for the log; samples trimmed to keep IPC payloads small
       candidates: result.candidates.slice(0, 3).map((c) => ({ ...c, sample: c.sample.slice(0, 120) })),

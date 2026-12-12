@@ -134,8 +134,9 @@ input[type=number]::-webkit-inner-spin-button { opacity: 0.4; }
 .btn-ghost { background: rgba(255, 255, 255, 0.07); border-color: var(--glass-border); }
 .btn-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); }
 .btn-small { padding: 5px 12px; font-size: 12px; }
-.actions { display: flex; gap: 10px; }
-.actions .btn { flex: 1; min-width: 0; padding-inline: 10px; }
+/* Buttons size to their labels and share spare space; they wrap rather than overflow when narrow */
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.actions .btn { flex: 1 1 auto; padding-inline: 12px; text-align: center; }
 
 /* ---------- Setup steps (1 Port → 2 Baud → 3 Framing → 4 Connect) ---------- */
 .settings { overflow-y: auto; }
@@ -162,8 +163,15 @@ input[type=number]::-webkit-inner-spin-button { opacity: 0.4; }
   background: linear-gradient(135deg, var(--accent-1), var(--accent-2));
   box-shadow: 0 0 16px rgba(124, 92, 255, 0.55);
 }
-.step[data-status="done"] .step-badge { color: #06281d; background: var(--ok); border-color: transparent; font-size: 0; }
-.step[data-status="done"] .step-badge::after { content: '✓'; font-size: 15px; font-weight: 700; }
+/* Done: hide the number and draw a check centred on the circle (a font glyph sits off-centre) */
+.step[data-status="done"] .step-badge { position: relative; color: transparent; font-size: 0; transition: none; background: var(--ok); border-color: transparent; }
+.step[data-status="done"] .step-badge::after {
+  content: ''; position: absolute; left: 50%; top: 50%;
+  width: 6px; height: 11px;
+  border: solid #06281d; border-width: 0 2.5px 2.5px 0;
+  /* The rotated L's visual centre sits above its box centre: nudge it down a little */
+  transform: translate(-50%, -62%) rotate(45deg);
+}
 /* Steps whose prerequisites are missing are dimmed but stay editable */
 .step[data-status="pending"] { opacity: 0.5; }
 .step[data-status="pending"]:focus-within, .step[data-status="pending"]:hover { opacity: 0.85; }
