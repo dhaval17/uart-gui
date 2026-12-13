@@ -19,13 +19,13 @@ A simple Electron-based desktop application to visually test and monitor serial 
 
 ## Screenshots
 
-Captured on a real router console over a CH340 USB-serial adapter.
+Captured on a real router console (a ZTE-chipset router) over a PL2303 USB-serial adapter, except the Intruder shot, which uses a simulated device on a virtual serial port so no login attempts reach the router.
 
 **1. Pick the port** — Detect lists the serial adapters found.
 
 ![Port detection dropdown listing /dev/ttyUSB0](screenshots/01-select-port.png)
 
-**2. Detect the baud rate** — the device must be sending (e.g. booting or printing logs); each common rate is tried in turn.
+**2. Detect the baud rate** — the device must be sending (here the router was rebooting); each common rate is tried in turn.
 
 ![Baud rate detection in progress](screenshots/02-baud-detecting.png)
 
@@ -35,13 +35,25 @@ Captured on a real router console over a CH340 USB-serial adapter.
 
 ![Data bits and parity detected as 8N1](screenshots/04-framing-detected.png)
 
-**4. Connect and press Enter** — the router's shell prompt appears.
+**4. Connect** — the boot log streams into the monitor, and step 5 has already spotted that the router ends its lines with CR+LF.
 
-![Connected, showing the root shell prompt](screenshots/05-connected-prompt.png)
+![Connected, showing the router's boot log and CR+LF detected](screenshots/05-connected-boot-log.png)
 
-**5. Send a command** — `id` and its output.
+**5. Probe the line ending** — an empty line is sent with LF, CR and CR+LF; the router answers each with its login prompt, and CR+LF is picked to match its own output.
 
-![The id command sent and its output uid=0(root) gid=0(root)](screenshots/06-id-command.png)
+![Line ending probe: each ending gets a reply and CR+LF is chosen](screenshots/06-line-ending-probe.png)
+
+**6. Repeater** — send a request, see the exact reply (control bytes shown as escapes) with its timing, and reload earlier sends from the history.
+
+![Repeater showing the router's login prompt reply and two history entries](screenshots/07-repeater.png)
+
+**7. Intruder** — one template, many payloads: here a list of command names, where the hidden `debug` and `factory` commands stand out by reply length and `debug` matches "enabled". *(Simulated device.)*
+
+![Intruder results with unusual reply lengths highlighted and the debug command matched](screenshots/08-intruder.png)
+
+**8. Collapse the side panels** — more room for the monitor; the Connection rail keeps a tick for each finished step.
+
+![Both side panels collapsed, the Connection rail showing five ticks](screenshots/09-panels-collapsed.png)
 
 ---
 
