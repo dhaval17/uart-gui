@@ -11,6 +11,7 @@
     "preload.js",
     "renderer.js",
     "monitor.js",
+    "lineending.js",
     "ports.js",
     "index.html",
     "styles.css",

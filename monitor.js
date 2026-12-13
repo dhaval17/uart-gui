@@ -46,6 +46,8 @@
       this.events = [];
       this.eventBytes = 0;
       this.hexRowSize = 16;
+      /** When true, a CR on its own also ends a line (for devices that end lines with CR only). */
+      this.crBreaks = false;
       this.resetView();
 
       // Re-flow hex rows when the monitor is resized across the 16/8-byte threshold
@@ -95,6 +97,16 @@
       if (mode === this.mode) return;
       this.mode = mode;
       this.rerender();
+    }
+
+    /**
+     * Makes a lone CR end a line too (true) or be ignored (false). Turning it on re-renders, so
+     * text already received from a CR-only device is split into lines.
+     */
+    setCrBreaks(on) {
+      if (on === this.crBreaks) return;
+      this.crBreaks = on;
+      if (on) this.rerender();
     }
 
     clear() {
@@ -153,6 +165,7 @@
       this.openLine = null; // the line/row still receiving data
       this.decoder = new TextDecoder('utf-8');
       this.carry = ''; // incomplete escape sequence held back until the next chunk
+      this.endedWithCR = false; // the last text chunk ended in CR (its LF may come in the next one)
       this.hexRow = []; // bytes of the open hex row
     }
 
@@ -201,6 +214,16 @@
       this.carry = tail ? tail[0] : '';
       if (tail) text = text.slice(0, -tail[0].length);
       text = text.replace(ANSI_CSI, '');
+
+      if (this.crBreaks) {
+        // CR+LF split across chunks: the CR already ended the line, so skip the LF
+        if (this.endedWithCR && text.startsWith('\n')) {
+          text = text.slice(1);
+          this.endedWithCR = false;
+        }
+        if (text) this.endedWithCR = text.endsWith('\r');
+        text = text.replace(/\r\n?/g, '\n');
+      }
 
       const parts = text.split('\n');
       parts.forEach((part, i) => {

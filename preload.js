@@ -25,6 +25,9 @@ contextBridge.exposeInMainWorld('uartAPI', {
   copyText: (text) => ipcRenderer.invoke('copy-text', text),
   /** Sends `text` plus a line ending ('none' | 'lf' | 'cr' | 'crlf'); resolves with bytes written. */
   send: (text, lineEnding) => ipcRenderer.invoke('send-data', { text, lineEnding }),
+  /** Sends `text` with each line ending; resolves with `{ ending, reason, results }`. */
+  probeLineEnding: (text, deviceEnding) => ipcRenderer.invoke('probe-line-ending', { text, deviceEnding }),
+  onProbeProgress: (callback) => ipcRenderer.on('probe-progress', (_event, value) => callback(value)),
   onError: (callback) => ipcRenderer.on('uart-error', (_event, value) => callback(value)),
   onClosed: (callback) => ipcRenderer.on('uart-closed', (_event, value) => callback(value)),
 });

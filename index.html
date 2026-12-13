@@ -115,6 +115,23 @@
             <p id="formHint" class="form-hint" role="status" hidden></p>
           </div>
         </li>
+
+        <!-- Step 5: line ending (optional, once connected) -->
+        <li class="step" id="step5" data-status="pending">
+          <span class="step-badge" aria-hidden="true">5</span>
+          <div class="step-content">
+            <span class="step-title">Line ending</span>
+            <p class="step-help">Detected from what the device sends. Probe tries each ending and keeps the one it answers.</p>
+            <div class="input-row line-ending-row">
+              <p id="lineEndingStatus" class="line-ending-status" role="status">Device sends: not seen yet</p>
+              <button type="button" id="probeBtn" class="btn btn-ghost">Probe</button>
+            </div>
+            <div id="probeProgress" class="progress" hidden>
+              <div class="progress-track"><div class="progress-bar indeterminate"></div></div>
+              <span id="probeProgressText" class="progress-text"></span>
+            </div>
+          </div>
+        </li>
       </ol>
     </section>
 
@@ -156,6 +173,7 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="monitor.js"></script>
+  <script src="lineending.js"></script>
   <script src="renderer.js"></script>
 </body>
 </html>

@@ -9,6 +9,7 @@ A simple Electron-based desktop application to visually test and monitor serial 
 * **Data bits & parity detection:** infers 7E1, 7O1, 7N1, 8N1, 8E1 or 8O1 from the received bits (needs real hardware).
 * **Live monitor:** text view that shows prompts without a trailing newline, or a hex dump; auto-scroll, copy, save, and right-click to copy a selection.
 * **Send box:** choose the line ending (None, LF, CR, CR+LF), with ↑/↓ command history.
+* **Line ending detection:** spots whether the device ends its lines with CR+LF, LF or CR (and matches the send box to it), and a **Probe** button tries each ending to find the one the device answers.
 * **Cross-Platform:** Works on Linux, Windows, and macOS.
 
 ---

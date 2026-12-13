@@ -103,6 +103,7 @@ ipcMain.handle('connect-uart', async (_event, config) => {
   if (![5, 6, 7, 8].includes(dataBits)) throw new Error(`Invalid data bits: ${config.dataBits} (use 5-8)`);
 
   if (analyzing) throw new Error('Detection is running. Wait for it to finish.');
+  if (probing) throw new Error('The line ending probe is running. Wait for it to finish.');
 
   // Reconnecting: release the previous port first
   await disconnectUart();
@@ -307,11 +308,141 @@ ipcMain.handle('copy-text', (_event, text) => {
 
 // Line endings appended by the send box
 const LINE_ENDINGS = { none: '', lf: '\n', cr: '\r', crlf: '\r\n' };
+const LABELS = { lf: 'LF', cr: 'CR', crlf: 'CR+LF' };
+
+/** True while the line ending probe is using the connected port. */
+let probing = false;
 
 // Sends text (plus the chosen line ending) to the connected port. Resolves with bytes written.
 ipcMain.handle('send-data', async (_event, { text, lineEnding }) => {
   if (!uart || !uart.isOpen()) throw new Error('Not connected.');
+  if (probing) throw new Error('The line ending probe is running. Wait for it to finish.');
   const payload = String(text ?? '') + (LINE_ENDINGS[lineEnding] ?? '');
   if (payload.length === 0) return 0;
   return uart.write(payload, { timeoutMs: 3000 });
+});
+
+// ---- Line ending probe ----
+// Sends the same text with each line ending and watches which one the device answers.
+// Received data still reaches the monitor as usual, so the replies are visible there.
+
+/**
+ * LF goes first: CR then LF would reach the device as one CR+LF, so an LF try right after a CR
+ * try could not tell an LF device from a CR+LF one. LF then CR is never a pair.
+ */
+const PROBE_ORDER = ['lf', 'cr', 'crlf'];
+/** When several endings get a reply, the first of these that did is recommended. */
+const PROBE_PREFERENCE = ['cr', 'lf', 'crlf'];
+const PROBE_QUIET_MS = 300; // silence that counts as "the device has finished talking"
+const PROBE_SETTLE_MS = 3000; // longest wait for silence before (and between) tries
+const PROBE_REPLY_MS = 1200; // longest wait for a reply to one try
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Records what the port receives. `quiet(ms, maxMs)` resolves true once nothing has arrived for
+ * `ms`, or false if the device is still talking after `maxMs`.
+ */
+function tapPort(port) {
+  const tap = {
+    chunks: [],
+    lastDataAt: Date.now(),
+    onData: (chunk) => {
+      tap.chunks.push(Buffer.from(chunk));
+      tap.lastDataAt = Date.now();
+    },
+    take() {
+      const all = Buffer.concat(tap.chunks);
+      tap.chunks = [];
+      return all;
+    },
+    async quiet(ms, maxMs) {
+      const start = Date.now();
+      while (Date.now() - tap.lastDataAt < ms) {
+        if (Date.now() - start > maxMs) return false;
+        await delay(50);
+      }
+      return true;
+    },
+    stop: () => port.removeListener('data', tap.onData),
+  };
+  port.on('data', tap.onData);
+  return tap;
+}
+
+/** Waits for a reply: up to PROBE_REPLY_MS, ending early once the device goes quiet after answering. */
+async function collectReply(tap, sentAt) {
+  while (Date.now() - sentAt < PROBE_REPLY_MS) {
+    await delay(50);
+    if (tap.chunks.length > 0 && Date.now() - tap.lastDataAt >= PROBE_QUIET_MS) break;
+  }
+  return tap.take();
+}
+
+/**
+ * Rates a reply: 0 = nothing (or only an echo of what was sent), 1 = only whitespace
+ * (e.g. a bare new line), 2 = text such as a prompt or a message.
+ */
+function scoreReply(reply, payload) {
+  let rest = reply;
+  if (rest.subarray(0, payload.length).equals(payload)) rest = rest.subarray(payload.length);
+  if (rest.length === 0) return 0;
+  return /\S/.test(rest.toString('latin1')) ? 2 : 1;
+}
+
+/** Picks the ending to recommend from the probe results; returns `{ ending, reason }`. */
+function pickEnding(results, deviceEnding) {
+  const best = Math.max(...results.map((r) => r.score));
+  if (best === 0) {
+    return { ending: null, reason: 'The device did not answer any line ending. Try again with a command it knows in the send box (e.g. "help" or "AT").' };
+  }
+  const answered = results.filter((r) => r.score === best).map((r) => r.ending);
+  if (answered.length === 1) {
+    return { ending: answered[0], reason: `Only ${LABELS[answered[0]]} got a reply.` };
+  }
+  const names = answered.map((e) => LABELS[e]);
+  const list = `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  if (deviceEnding && answered.includes(deviceEnding)) {
+    return { ending: deviceEnding, reason: `${list} each got a reply; picked ${LABELS[deviceEnding]} because the device ends its own lines that way.` };
+  }
+  const ending = PROBE_PREFERENCE.find((e) => answered.includes(e));
+  return { ending, reason: `${list} each got a reply, so any of them should work.` };
+}
+
+ipcMain.handle('probe-line-ending', async (event, { text, deviceEnding }) => {
+  const port = uart;
+  if (!port || !port.isOpen()) throw new Error('Connect first: the probe talks to the connected device.');
+  if (probing) throw new Error('The probe is already running.');
+
+  const send = (payload) => {
+    if (!event.sender.isDestroyed()) event.sender.send('probe-progress', payload);
+  };
+
+  probing = true;
+  const tap = tapPort(port);
+  try {
+    send({ stage: 'settle' });
+    if (!(await tap.quiet(PROBE_QUIET_MS, PROBE_SETTLE_MS))) {
+      return { ending: null, results: [], reason: 'The device sends continuously, so replies cannot be told apart from its other output. Stop its output, or pick the line ending by hand.' };
+    }
+    tap.take();
+
+    const results = [];
+    for (const ending of PROBE_ORDER) {
+      if (uart !== port) throw new Error('The port was closed during the probe.');
+      const payload = Buffer.from(String(text ?? '') + LINE_ENDINGS[ending], 'utf8');
+      send({ stage: 'try', ending });
+      const sentAt = Date.now();
+      await port.write(payload, { timeoutMs: 3000 });
+      const reply = await collectReply(tap, sentAt);
+      results.push({ ending, bytes: reply.length, score: scoreReply(reply, payload) });
+      // Let any trailing output finish so it is not counted as the next try's reply
+      await tap.quiet(PROBE_QUIET_MS, PROBE_SETTLE_MS);
+      tap.take();
+    }
+    return { ...pickEnding(results, deviceEnding), results };
+  } finally {
+    tap.stop();
+    probing = false;
+  }
 });

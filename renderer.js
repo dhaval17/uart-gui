@@ -22,12 +22,16 @@ const clearBtn = document.getElementById('clearBtn');
 const lineCount = document.getElementById('lineCount');
 const statusPill = document.getElementById('statusPill');
 const statusText = document.getElementById('statusText');
-const steps = [1, 2, 3, 4].map((n) => document.getElementById(`step${n}`));
+const steps = [1, 2, 3, 4, 5].map((n) => document.getElementById(`step${n}`));
 const sendForm = document.getElementById('sendForm');
 const sendInput = document.getElementById('sendInput');
 const sendBtn = document.getElementById('sendBtn');
 const lineEndingSelect = document.getElementById('lineEnding');
 const libLabel = document.getElementById('libLabel');
+const probeBtn = document.getElementById('probeBtn');
+const probeProgress = document.getElementById('probeProgress');
+const probeProgressText = document.getElementById('probeProgressText');
+const lineEndingStatus = document.getElementById('lineEndingStatus');
 
 const GROUP_TITLES = { hardware: 'Serial devices', virtual: 'Pseudo-terminals' };
 
@@ -46,6 +50,12 @@ const state = {
   disconnecting: false,
   detectingBaud: false,
   detectingFraming: false,
+  /** True while the line ending probe is sending to the device. */
+  probing: false,
+  /** Line ending the device sends ('crlf' | 'lf' | 'cr'), once seen on this connection. */
+  deviceEnding: null,
+  /** Line ending the device answered in the last probe on this connection. */
+  probedEnding: null,
   /** True while baud detection waits for the device to start sending (it can be cancelled then). */
   baudWaiting: false,
   /** Step 3 counts as done once framing was detected or chosen by hand (8N1 is only a default). */
@@ -77,7 +87,7 @@ function updateControls() {
   const path = currentPath();
   const baudError = baudRateError();
   const detecting = state.detectingBaud || state.detectingFraming;
-  const busy = state.connecting || state.disconnecting || detecting;
+  const busy = state.connecting || state.disconnecting || detecting || state.probing;
 
   // Baud rate Detect (doubles as Cancel while waiting for the device to send)
   let baudDetectReason = null;
@@ -108,12 +118,12 @@ function updateControls() {
   let connectReason = null;
   if (!path) connectReason = 'Set or detect a port path to connect.';
   else if (baudError) connectReason = baudError;
-  else if (busy) connectReason = detecting ? 'Wait for detection to finish.' : 'Busy…';
+  else if (busy) connectReason = detecting ? 'Wait for detection to finish.' : state.probing ? 'Wait for the probe to finish.' : 'Busy…';
   setEnabled(connectBtn, connectReason);
   connectBtn.textContent = state.connectedPath ? 'Reconnect' : 'Connect & Listen';
 
   // Send box: only while connected
-  const canSend = Boolean(state.connectedPath) && !state.connecting && !state.disconnecting;
+  const canSend = Boolean(state.connectedPath) && !state.connecting && !state.disconnecting && !state.probing;
   sendInput.disabled = !canSend;
   sendBtn.disabled = !canSend;
   sendInput.placeholder = canSend
@@ -121,7 +131,16 @@ function updateControls() {
     : 'Connect to send data…';
 
   // Disconnect
-  setEnabled(disconnectBtn, !state.connectedPath ? 'Not connected.' : (state.connecting || state.disconnecting) ? 'Busy…' : null);
+  setEnabled(disconnectBtn, !state.connectedPath ? 'Not connected.' : (state.connecting || state.disconnecting || state.probing) ? 'Busy…' : null);
+
+  // Line ending probe: talks to the connected device
+  let probeReason = null;
+  if (!state.connectedPath) probeReason = 'Connect first: the probe talks to the connected device.';
+  else if (busy) probeReason = state.probing ? 'Probing…' : 'Busy…';
+  setEnabled(probeBtn, probeReason,
+    'Send the send box text (or an empty line) with CR, LF and CR+LF, and pick the ending the device answers. This sends to the device three times.');
+  probeBtn.textContent = state.probing ? 'Probing…' : 'Probe';
+  updateLineEndingStatus();
 
   // Field feedback: flag a typed but invalid baud rate (an empty field is just an unfinished step)
   const baudTyped = baudInput.value.trim() !== '';
@@ -139,7 +158,7 @@ function updateControls() {
 }
 
 /**
- * Marks the setup steps (1 Port, 2 Baud rate, 3 Data bits & parity, 4 Connect):
+ * Marks the setup steps (1 Port, 2 Baud rate, 3 Data bits & parity, 4 Connect, 5 Line ending):
  * 'done' (✓), 'current' (the next thing to do), 'pending' (dimmed: an earlier step is missing),
  * or 'ready' (usable, not the suggested next step).
  */
@@ -149,6 +168,7 @@ function updateSteps(portDone, baudDone) {
     baudDone ? 'done' : portDone ? 'current' : 'pending',
     state.framingChosen ? 'done' : portDone && baudDone ? 'current' : 'pending',
     state.connectedPath ? 'done' : portDone && baudDone ? (state.framingChosen ? 'current' : 'ready') : 'pending',
+    !state.connectedPath ? 'pending' : state.probedEnding || state.deviceEnding ? 'done' : 'ready',
   ];
   steps.forEach((el, i) => {
     el.dataset.status = status[i];
@@ -322,6 +342,7 @@ connectBtn.addEventListener('click', async () => {
   try {
     logToScreen('STATUS', await window.uartAPI.connect(config));
     state.connectedPath = config.path;
+    resetLineEnding(); // the device may differ from the last connection
   } catch (err) {
     logToScreen('ERROR', cleanIpcError(err));
     state.connectedPath = null; // a failed reconnect has already released the old port
@@ -347,9 +368,14 @@ disconnectBtn.addEventListener('click', async () => {
   }
 });
 
-// Incoming bytes (rendered as text or hex by the monitor)
+// Incoming bytes (rendered as text or hex by the monitor; also used to spot the device's line ending)
 window.uartAPI.onBytes((bytes) => {
   monitor.data(bytes);
+  if (!state.deviceEnding) {
+    lineEndingDetector.add(bytes);
+    const ending = lineEndingDetector.result();
+    if (ending) onDeviceEnding(ending);
+  }
 });
 
 // Port closed unexpectedly (e.g. device unplugged)
@@ -617,9 +643,106 @@ let historyDraft = '';
 
 const savedEnding = localStorage.getItem(LINE_ENDING_KEY);
 if (savedEnding && savedEnding in LINE_ENDING_LABELS) lineEndingSelect.value = savedEnding;
+/** True once the user picked a line ending (now or in an earlier session); detection then only suggests. */
+let endingChosenByUser = savedEnding !== null;
 lineEndingSelect.addEventListener('change', () => {
   localStorage.setItem(LINE_ENDING_KEY, lineEndingSelect.value);
+  endingChosenByUser = true;
   sendInput.focus();
+});
+
+// ---- Line ending: detected from received data, or probed (step 5) ----
+
+const lineEndingDetector = new window.LineEndingDetector();
+
+/** Starts over for a new connection. */
+function resetLineEnding() {
+  lineEndingDetector.reset();
+  state.deviceEnding = null;
+  state.probedEnding = null;
+  monitor.setCrBreaks(false);
+}
+
+/** Step 5's summary: what the device sends and what it answered. */
+function updateLineEndingStatus() {
+  const parts = [['Device sends: ', state.deviceEnding ? LINE_ENDING_LABELS[state.deviceEnding] : null]];
+  if (state.probedEnding) parts.push([' · answers: ', LINE_ENDING_LABELS[state.probedEnding]]);
+  lineEndingStatus.replaceChildren();
+  for (const [label, value] of parts) {
+    lineEndingStatus.append(label);
+    if (value) {
+      const strong = document.createElement('strong');
+      strong.textContent = value;
+      lineEndingStatus.append(strong);
+    } else {
+      lineEndingStatus.append(state.connectedPath ? 'not seen yet' : '—');
+    }
+  }
+}
+
+/** Called once per connection, when enough received lines agree on one ending. */
+function onDeviceEnding(ending) {
+  state.deviceEnding = ending;
+  const label = LINE_ENDING_LABELS[ending];
+  const { counts, breaks } = lineEndingDetector;
+  logToScreen('INFO', `The device ends its lines with ${label} (${counts[ending]} of ${breaks} line breaks).`);
+  // CR-only lines would otherwise run together on one monitor line
+  monitor.setCrBreaks(ending === 'cr');
+
+  const current = lineEndingSelect.value;
+  if (!state.probedEnding && current !== ending) {
+    if (!endingChosenByUser) {
+      lineEndingSelect.value = ending;
+      logToScreen('INFO', `Send line ending set to ${label} to match. Use Probe (step 5) to check the device accepts it.`);
+    } else {
+      const currentLabel = LINE_ENDING_LABELS[current] || 'no ending';
+      logToScreen('INFO', `Sends use ${currentLabel} (your choice). If commands get no reply, try ${label} or use Probe (step 5).`);
+    }
+  }
+  updateControls();
+}
+
+window.uartAPI.onProbeProgress((p) => {
+  if (p.stage === 'settle') {
+    probeProgressText.textContent = 'Waiting for the device to go quiet…';
+  } else {
+    probeProgressText.textContent = `Trying ${LINE_ENDING_LABELS[p.ending]}…`;
+    monitor.log('SENT', sendInput.value, `${LINE_ENDING_LABELS[p.ending]} · probe`);
+  }
+});
+
+const REPLY_LABELS = ['no reply', 'blank reply', 'reply'];
+
+probeBtn.addEventListener('click', async () => {
+  state.probing = true;
+  updateControls();
+  probeProgressText.textContent = 'Starting…';
+  probeProgress.hidden = false;
+  const text = sendInput.value;
+  logToScreen('INFO', `Probing line endings with ${text ? `"${text}"` : 'an empty line'}…`);
+
+  try {
+    const r = await window.uartAPI.probeLineEnding(text, state.deviceEnding);
+    if (r.results.length) {
+      logToScreen('INFO', r.results.map((x) => `${LINE_ENDING_LABELS[x.ending]}: ${REPLY_LABELS[x.score]}`).join(' · '));
+    }
+    if (!r.ending) {
+      logToScreen('ERROR', r.reason);
+      return;
+    }
+    state.probedEnding = r.ending;
+    lineEndingSelect.value = r.ending;
+    localStorage.setItem(LINE_ENDING_KEY, r.ending);
+    endingChosenByUser = true;
+    logToScreen('STATUS', `Use ${LINE_ENDING_LABELS[r.ending]}: ${r.reason} The send box now uses it.`);
+  } catch (err) {
+    logToScreen('ERROR', `Probe failed: ${cleanIpcError(err)}`);
+  } finally {
+    state.probing = false;
+    probeProgress.hidden = true;
+    updateControls();
+    if (state.connectedPath) sendInput.focus();
+  }
 });
 
 function setInputFromHistory(value) {
