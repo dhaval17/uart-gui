@@ -43,8 +43,10 @@ function sendToWindow(channel, payload) {
 
 function createWindow() {
   mainWindow = new BrowserWindow({
+    // Size when un-maximized; the window opens maximized (see 'ready-to-show' below)
     width: 1000,
     height: 780,
+    show: false, // shown once maximized, so it doesn't flash at the small size first
     icon: path.join(__dirname, 'assets', 'icon.png'), // window/taskbar icon (Linux, Windows)
     minWidth: 640,
     minHeight: 560,
@@ -52,6 +54,12 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true, // Security best practice
     },
+  });
+
+  // Fill the screen for easier viewing (keeps the title bar and taskbar, unlike fullscreen)
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.maximize();
+    mainWindow.show();
   });
 
   mainWindow.loadFile('index.html');
