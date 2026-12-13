@@ -12,6 +12,7 @@
     "renderer.js",
     "monitor.js",
     "lineending.js",
+    "tools.js",
     "ports.js",
     "index.html",
     "styles.css",

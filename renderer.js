@@ -52,6 +52,8 @@ const state = {
   detectingFraming: false,
   /** True while the line ending probe is sending to the device. */
   probing: false,
+  /** What a tool is doing with the port ('Repeater' | 'Intruder'), or null; set by tools.js. */
+  toolBusy: null,
   /** Line ending the device sends ('crlf' | 'lf' | 'cr'), once seen on this connection. */
   deviceEnding: null,
   /** Line ending the device answered in the last probe on this connection. */
@@ -87,7 +89,7 @@ function updateControls() {
   const path = currentPath();
   const baudError = baudRateError();
   const detecting = state.detectingBaud || state.detectingFraming;
-  const busy = state.connecting || state.disconnecting || detecting || state.probing;
+  const busy = state.connecting || state.disconnecting || detecting || state.probing || Boolean(state.toolBusy);
 
   // Baud rate Detect (doubles as Cancel while waiting for the device to send)
   let baudDetectReason = null;
@@ -118,12 +120,12 @@ function updateControls() {
   let connectReason = null;
   if (!path) connectReason = 'Set or detect a port path to connect.';
   else if (baudError) connectReason = baudError;
-  else if (busy) connectReason = detecting ? 'Wait for detection to finish.' : state.probing ? 'Wait for the probe to finish.' : 'Busy…';
+  else if (busy) connectReason = detecting ? 'Wait for detection to finish.' : state.probing ? 'Wait for the probe to finish.' : state.toolBusy ? `Wait for ${state.toolBusy} to finish.` : 'Busy…';
   setEnabled(connectBtn, connectReason);
   connectBtn.textContent = state.connectedPath ? 'Reconnect' : 'Connect & Listen';
 
   // Send box: only while connected
-  const canSend = Boolean(state.connectedPath) && !state.connecting && !state.disconnecting && !state.probing;
+  const canSend = Boolean(state.connectedPath) && !state.connecting && !state.disconnecting && !state.probing && !state.toolBusy;
   sendInput.disabled = !canSend;
   sendBtn.disabled = !canSend;
   sendInput.placeholder = canSend
@@ -131,7 +133,7 @@ function updateControls() {
     : 'Connect to send data…';
 
   // Disconnect
-  setEnabled(disconnectBtn, !state.connectedPath ? 'Not connected.' : (state.connecting || state.disconnecting || state.probing) ? 'Busy…' : null);
+  setEnabled(disconnectBtn, !state.connectedPath ? 'Not connected.' : (state.connecting || state.disconnecting || state.probing) ? 'Busy…' : state.toolBusy ? `Stop ${state.toolBusy} first.` : null);
 
   // Line ending probe: talks to the connected device
   let probeReason = null;
@@ -150,6 +152,8 @@ function updateControls() {
   formHint.hidden = !hint;
 
   updateSteps(Boolean(path), !baudError);
+  // The Tools panel (tools.js, loaded after this file) follows the same state
+  if (typeof updateToolControls === 'function') updateToolControls();
 
   // Status pill
   if (state.connecting) setStatus('connecting', 'Connecting…');
@@ -172,6 +176,26 @@ function updateSteps(portDone, baudDone) {
   ];
   steps.forEach((el, i) => {
     el.dataset.status = status[i];
+  });
+  updateStepTooltips();
+}
+
+/** On the collapsed Connection rail only the badges show, so each one says what its step holds. */
+function updateStepTooltips() {
+  const collapsed = document.getElementById('settingsPanel').classList.contains('collapsed');
+  const baud = baudRateError() ? null : `${baudInput.value.trim()} baud`;
+  const framing = `${dataBitsSelect.value}${paritySelect.value[0].toUpperCase()}1`;
+  const ending = state.probedEnding || state.deviceEnding;
+  const values = [
+    currentPath() || 'not set',
+    baud || 'not set',
+    state.framingChosen ? framing : `${framing} (default, not confirmed)`,
+    state.connectedPath ? `connected to ${state.connectedPath}` : 'not connected',
+    ending ? `device uses ${LINE_ENDING_LABELS[ending]}` : state.connectedPath ? 'not known yet' : 'connect first',
+  ];
+  steps.forEach((el, i) => {
+    const name = el.querySelector('.step-title').textContent;
+    el.title = collapsed ? `${i + 1}. ${name}: ${values[i]}${el.dataset.status === 'done' ? ' ✓' : ''}` : '';
   });
 }
 
@@ -797,5 +821,56 @@ sendForm.addEventListener('submit', async (event) => {
     sendInput.focus();
   }
 });
+
+// ---- Collapsible side panels (Connection on the left, Tools on the right) ----
+
+const PANELS_KEY = 'uart-gui.collapsedPanels';
+const layout = document.querySelector('.layout');
+const collapsedPanels = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(PANELS_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+})();
+
+function setPanelCollapsed(name, collapsed) {
+  const panel = document.getElementById(`${name}Panel`);
+  const button = panel.querySelector('.collapse-btn');
+  const title = panel.querySelector('h2').textContent.toLowerCase();
+  const left = name === 'settings';
+  panel.classList.toggle('collapsed', collapsed);
+  layout.classList.toggle(`${name}-collapsed`, collapsed);
+  button.setAttribute('aria-expanded', String(!collapsed));
+  // The arrow points the way the panel will move
+  button.textContent = collapsed === left ? '›' : '‹';
+  button.title = `${collapsed ? 'Expand' : 'Collapse'} the ${title} panel`;
+  panel.title = collapsed ? `Expand the ${title} panel` : '';
+  collapsedPanels[name] = collapsed;
+  localStorage.setItem(PANELS_KEY, JSON.stringify(collapsedPanels));
+  if (left) updateStepTooltips();
+}
+
+for (const button of document.querySelectorAll('.collapse-btn')) {
+  const name = button.dataset.panel;
+  const panel = document.getElementById(`${name}Panel`);
+  setPanelCollapsed(name, Boolean(collapsedPanels[name]));
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    setPanelCollapsed(name, !panel.classList.contains('collapsed'));
+  });
+  // A collapsed panel is a rail: clicking anywhere on it expands it
+  panel.addEventListener('click', (event) => {
+    if (!panel.classList.contains('collapsed')) return;
+    setPanelCollapsed(name, false);
+    // Clicked a step badge on the Connection rail: go to that step
+    const step = event.target.closest('.step');
+    if (step) {
+      step.scrollIntoView({ block: 'nearest' });
+      const field = step.querySelector('input:not(:disabled), select:not(:disabled), button:not(:disabled)');
+      if (field) field.focus();
+    }
+  });
+}
 
 updateControls();

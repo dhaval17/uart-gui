@@ -10,6 +10,9 @@ A simple Electron-based desktop application to visually test and monitor serial 
 * **Live monitor:** text view that shows prompts without a trailing newline, or a hex dump; auto-scroll, copy, save, and right-click to copy a selection.
 * **Send box:** choose the line ending (None, LF, CR, CR+LF), with ↑/↓ command history.
 * **Line ending detection:** spots whether the device ends its lines with CR+LF, LF or CR (and matches the send box to it), and a **Probe** button tries each ending to find the one the device answers.
+* **Repeater:** send a request (escapes like `\r`, `\x1b` work), see the reply as text or hex with its timing, edit and resend; every send is kept in a history list.
+* **Intruder:** mark positions in a template with `§…§` and send it once per payload (a list or a number range), as Sniper or Battering ram; match text in the replies, stop on a match, and spot replies of an unusual length. Results copy as CSV.
+* **Collapsible side panels:** fold the Connection panel and the Tools panel into thin rails to give the monitor more room.
 * **Cross-Platform:** Works on Linux, Windows, and macOS.
 
 ---

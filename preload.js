@@ -28,6 +28,11 @@ contextBridge.exposeInMainWorld('uartAPI', {
   /** Sends `text` with each line ending; resolves with `{ ending, reason, results }`. */
   probeLineEnding: (text, deviceEnding) => ipcRenderer.invoke('probe-line-ending', { text, deviceEnding }),
   onProbeProgress: (callback) => ipcRenderer.on('probe-progress', (_event, value) => callback(value)),
+  /**
+   * Sends raw bytes (Uint8Array) and collects the reply until the device is quiet for `quietMs`
+   * or `timeoutMs` passes; resolves with `{ reply, firstByteMs, totalMs }`.
+   */
+  exchange: (data, options) => ipcRenderer.invoke('exchange', { data, ...options }),
   onError: (callback) => ipcRenderer.on('uart-error', (_event, value) => callback(value)),
   onClosed: (callback) => ipcRenderer.on('uart-closed', (_event, value) => callback(value)),
 });

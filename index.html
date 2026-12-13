@@ -29,8 +29,11 @@
   </header>
 
   <main class="layout">
-    <section class="glass panel settings" aria-labelledby="settingsTitle">
-      <h2 id="settingsTitle">Connection</h2>
+    <section class="glass panel settings" id="settingsPanel" aria-labelledby="settingsTitle">
+      <div class="panel-head">
+        <h2 id="settingsTitle">Connection</h2>
+        <button type="button" class="collapse-btn" data-panel="settings" aria-controls="settingsPanel" aria-expanded="true" title="Collapse the connection panel">‹</button>
+      </div>
 
       <ol class="steps">
         <!-- Step 1: which port -->
@@ -167,6 +170,125 @@
         <button type="submit" id="sendBtn" class="btn btn-primary">Send</button>
       </form>
     </section>
+
+    <section class="glass panel tools" id="toolsPanel" aria-labelledby="toolsTitle">
+      <div class="panel-head">
+        <button type="button" class="collapse-btn" data-panel="tools" aria-controls="toolsPanel" aria-expanded="true" title="Collapse the tools panel">›</button>
+        <h2 id="toolsTitle">Tools</h2>
+        <div class="segmented" role="tablist" aria-label="Tool">
+          <button type="button" class="seg active" role="tab" data-tool="repeater" aria-selected="true">Repeater</button>
+          <button type="button" class="seg" role="tab" data-tool="intruder" aria-selected="false">Intruder</button>
+        </div>
+      </div>
+
+      <!-- Repeater: send one request, see its reply, edit and send again -->
+      <div class="tool-view" id="repeaterView" role="tabpanel">
+        <div class="field">
+          <label for="repRequest">Request <span class="muted">· escapes: \r \n \t \e \0 \xHH \\ · Ctrl+Enter sends</span></label>
+          <textarea id="repRequest" class="code" rows="3" spellcheck="false" placeholder="e.g. help" data-persist></textarea>
+        </div>
+        <div class="tool-row">
+          <select id="repEnding" class="ending-select" aria-label="Line ending" data-persist></select>
+          <label class="inline" title="Longest wait for a reply">Wait <input type="number" id="repTimeout" min="50" max="60000" step="50" value="1000" data-persist> ms</label>
+          <label class="inline" title="The reply is complete after this much silence">Quiet <input type="number" id="repQuiet" min="10" max="10000" step="10" value="200" data-persist> ms</label>
+          <button type="button" id="repSendBtn" class="btn btn-primary btn-small">Send</button>
+        </div>
+        <div class="sub-head">
+          <span class="sub-title">Response</span>
+          <span id="repMeta" class="muted"></span>
+          <div class="segmented" role="group" aria-label="Response view">
+            <button type="button" class="seg active" data-view="text" aria-pressed="true">Text</button>
+            <button type="button" class="seg" data-view="hex" aria-pressed="false">Hex</button>
+          </div>
+        </div>
+        <pre id="repResponse" class="response" tabindex="0"><span class="muted">Send a request to see the reply.</span></pre>
+        <div class="sub-head">
+          <span class="sub-title">History</span>
+          <span id="repHistoryCount" class="muted"></span>
+          <button type="button" id="repClearBtn" class="btn btn-ghost btn-small">Clear</button>
+        </div>
+        <div id="repHistory" class="history" role="listbox" aria-label="Repeater history"></div>
+      </div>
+
+      <!-- Intruder: send a template many times, with payloads in the marked positions -->
+      <div class="tool-view" id="intruderView" role="tabpanel" hidden>
+        <div class="field">
+          <label for="intTemplate">Template <span class="muted">· mark positions with §…§ (the text inside is the default)</span></label>
+          <textarea id="intTemplate" class="code" rows="3" spellcheck="false" placeholder="e.g. login §admin§" data-persist></textarea>
+        </div>
+        <div class="tool-row">
+          <button type="button" id="intAddMarkBtn" class="btn btn-ghost btn-small" title="Wrap the selected text in § markers">Add §</button>
+          <button type="button" id="intClearMarksBtn" class="btn btn-ghost btn-small" title="Remove all § markers">Clear §</button>
+          <span id="intPositions" class="muted"></span>
+        </div>
+        <div class="tool-grid">
+          <label class="field">Attack
+            <select id="intAttack" data-persist title="Sniper: one position at a time, the others keep their default. Battering ram: the same payload in every position.">
+              <option value="sniper">Sniper</option>
+              <option value="ram">Battering ram</option>
+            </select>
+          </label>
+          <label class="field">Line ending
+            <select id="intEnding" class="ending-select" data-persist></select>
+          </label>
+          <label class="field">Payloads
+            <select id="intPayloadType" data-persist>
+              <option value="list">List</option>
+              <option value="numbers">Numbers</option>
+            </select>
+          </label>
+        </div>
+        <div id="intListBox" class="field">
+          <label for="intList">One payload per line <span class="muted">· escapes work here too</span></label>
+          <textarea id="intList" class="code" rows="4" spellcheck="false" placeholder="admin&#10;root&#10;guest" data-persist></textarea>
+        </div>
+        <div id="intNumbersBox" class="tool-grid four" hidden>
+          <label class="field">From <input type="number" id="intFrom" value="0" data-persist></label>
+          <label class="field">To <input type="number" id="intTo" value="9" data-persist></label>
+          <label class="field">Step <input type="number" id="intStep" value="1" min="1" data-persist></label>
+          <label class="field">Format
+            <select id="intFormat" data-persist title="Digits: pad with zeros to this many digits">
+              <option value="dec">Decimal</option>
+              <option value="hex">Hex</option>
+            </select>
+          </label>
+          <label class="field">Digits <input type="number" id="intPad" value="0" min="0" max="32" data-persist></label>
+        </div>
+        <div class="tool-grid">
+          <label class="field" title="Pause between requests">Delay ms <input type="number" id="intDelay" value="100" min="0" step="50" data-persist></label>
+          <label class="field" title="Longest wait for each reply">Wait ms <input type="number" id="intTimeout" value="1000" min="50" step="50" data-persist></label>
+          <label class="field" title="A reply is complete after this much silence">Quiet ms <input type="number" id="intQuiet" value="200" min="10" step="10" data-persist></label>
+        </div>
+        <div class="tool-row">
+          <input type="text" id="intMatch" placeholder="Match text in replies (optional)" spellcheck="false" data-persist>
+          <label class="inline check"><input type="checkbox" id="intStopOnMatch" data-persist> Stop on match</label>
+        </div>
+        <div class="tool-row">
+          <button type="button" id="intStartBtn" class="btn btn-primary btn-small">Start attack</button>
+          <span id="intProgress" class="muted"></span>
+        </div>
+        <div class="sub-head">
+          <span class="sub-title">Results</span>
+          <span class="muted">odd lengths are highlighted</span>
+          <button type="button" id="intCopyBtn" class="btn btn-ghost btn-small" title="Copy the results as CSV">Copy CSV</button>
+        </div>
+        <div class="results-wrap">
+          <table class="results">
+            <thead><tr><th>#</th><th>Pos</th><th>Payload</th><th>Len</th><th>ms</th><th>Match</th><th>Reply</th></tr></thead>
+            <tbody id="intResults"></tbody>
+          </table>
+        </div>
+        <div id="intDetail" class="detail" hidden>
+          <div class="sub-head">
+            <span class="sub-title" id="intDetailTitle">Request</span>
+            <button type="button" id="intToRepeaterBtn" class="btn btn-ghost btn-small">Send to Repeater</button>
+          </div>
+          <pre id="intDetailRequest" class="response small"></pre>
+          <span class="sub-title">Reply</span>
+          <pre id="intDetailReply" class="response small"></pre>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- Small "Copied" notice -->
@@ -175,5 +297,6 @@
   <script src="monitor.js"></script>
   <script src="lineending.js"></script>
   <script src="renderer.js"></script>
+  <script src="tools.js"></script>
 </body>
 </html>

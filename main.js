@@ -111,7 +111,7 @@ ipcMain.handle('connect-uart', async (_event, config) => {
   if (![5, 6, 7, 8].includes(dataBits)) throw new Error(`Invalid data bits: ${config.dataBits} (use 5-8)`);
 
   if (analyzing) throw new Error('Detection is running. Wait for it to finish.');
-  if (probing) throw new Error('The line ending probe is running. Wait for it to finish.');
+  assertPortFree();
 
   // Reconnecting: release the previous port first
   await disconnectUart();
@@ -318,13 +318,20 @@ ipcMain.handle('copy-text', (_event, text) => {
 const LINE_ENDINGS = { none: '', lf: '\n', cr: '\r', crlf: '\r\n' };
 const LABELS = { lf: 'LF', cr: 'CR', crlf: 'CR+LF' };
 
-/** True while the line ending probe is using the connected port. */
-let probing = false;
+/**
+ * What is using the connected port for a send-and-wait exchange ('The line ending probe',
+ * 'Repeater', 'Intruder'), or null. Only one at a time, so replies are not mixed up.
+ */
+let portUser = null;
+
+function assertPortFree() {
+  if (portUser) throw new Error(`${portUser} is using the port. Wait for it to finish.`);
+}
 
 // Sends text (plus the chosen line ending) to the connected port. Resolves with bytes written.
 ipcMain.handle('send-data', async (_event, { text, lineEnding }) => {
   if (!uart || !uart.isOpen()) throw new Error('Not connected.');
-  if (probing) throw new Error('The line ending probe is running. Wait for it to finish.');
+  assertPortFree();
   const payload = String(text ?? '') + (LINE_ENDINGS[lineEnding] ?? '');
   if (payload.length === 0) return 0;
   return uart.write(payload, { timeoutMs: 3000 });
@@ -355,13 +362,16 @@ function tapPort(port) {
   const tap = {
     chunks: [],
     lastDataAt: Date.now(),
+    firstDataAt: null, // when the first byte since the last take() arrived
     onData: (chunk) => {
       tap.chunks.push(Buffer.from(chunk));
       tap.lastDataAt = Date.now();
+      if (tap.firstDataAt === null) tap.firstDataAt = tap.lastDataAt;
     },
     take() {
       const all = Buffer.concat(tap.chunks);
       tap.chunks = [];
+      tap.firstDataAt = null;
       return all;
     },
     async quiet(ms, maxMs) {
@@ -378,13 +388,17 @@ function tapPort(port) {
   return tap;
 }
 
-/** Waits for a reply: up to PROBE_REPLY_MS, ending early once the device goes quiet after answering. */
-async function collectReply(tap, sentAt) {
-  while (Date.now() - sentAt < PROBE_REPLY_MS) {
-    await delay(50);
-    if (tap.chunks.length > 0 && Date.now() - tap.lastDataAt >= PROBE_QUIET_MS) break;
+/**
+ * Waits for a reply: up to `timeoutMs` after sending, ending early once the device has been
+ * quiet for `quietMs` after answering. Resolves with `{ reply, firstByteMs }`.
+ */
+async function collectReply(tap, sentAt, { timeoutMs = PROBE_REPLY_MS, quietMs = PROBE_QUIET_MS } = {}) {
+  while (Date.now() - sentAt < timeoutMs) {
+    await delay(Math.min(25, quietMs));
+    if (tap.chunks.length > 0 && Date.now() - tap.lastDataAt >= quietMs) break;
   }
-  return tap.take();
+  const firstByteMs = tap.firstDataAt === null ? null : tap.firstDataAt - sentAt;
+  return { reply: tap.take(), firstByteMs };
 }
 
 /**
@@ -420,13 +434,13 @@ function pickEnding(results, deviceEnding) {
 ipcMain.handle('probe-line-ending', async (event, { text, deviceEnding }) => {
   const port = uart;
   if (!port || !port.isOpen()) throw new Error('Connect first: the probe talks to the connected device.');
-  if (probing) throw new Error('The probe is already running.');
+  assertPortFree();
 
   const send = (payload) => {
     if (!event.sender.isDestroyed()) event.sender.send('probe-progress', payload);
   };
 
-  probing = true;
+  portUser = 'The line ending probe';
   const tap = tapPort(port);
   try {
     send({ stage: 'settle' });
@@ -442,7 +456,7 @@ ipcMain.handle('probe-line-ending', async (event, { text, deviceEnding }) => {
       send({ stage: 'try', ending });
       const sentAt = Date.now();
       await port.write(payload, { timeoutMs: 3000 });
-      const reply = await collectReply(tap, sentAt);
+      const { reply } = await collectReply(tap, sentAt);
       results.push({ ending, bytes: reply.length, score: scoreReply(reply, payload) });
       // Let any trailing output finish so it is not counted as the next try's reply
       await tap.quiet(PROBE_QUIET_MS, PROBE_SETTLE_MS);
@@ -451,6 +465,30 @@ ipcMain.handle('probe-line-ending', async (event, { text, deviceEnding }) => {
     return { ...pickEnding(results, deviceEnding), results };
   } finally {
     tap.stop();
-    probing = false;
+    portUser = null;
+  }
+});
+
+// ---- Exchange (Repeater and Intruder) ----
+// Sends raw bytes and returns what the device answers. Received data still reaches the monitor.
+
+ipcMain.handle('exchange', async (_event, { data, timeoutMs, quietMs, tool }) => {
+  const port = uart;
+  if (!port || !port.isOpen()) throw new Error('Not connected.');
+  assertPortFree();
+  const timeout = Math.min(Math.max(parseInt(timeoutMs, 10) || 1000, 50), 60000);
+  const quiet = Math.min(Math.max(parseInt(quietMs, 10) || 200, 10), timeout);
+
+  portUser = tool || 'A tool';
+  const tap = tapPort(port);
+  try {
+    const payload = Buffer.from(data);
+    const sentAt = Date.now();
+    if (payload.length > 0) await port.write(payload, { timeoutMs: 3000 });
+    const { reply, firstByteMs } = await collectReply(tap, sentAt, { timeoutMs: timeout, quietMs: quiet });
+    return { reply: new Uint8Array(reply), firstByteMs, totalMs: Date.now() - sentAt };
+  } finally {
+    tap.stop();
+    portUser = null;
   }
 });
